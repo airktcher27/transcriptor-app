@@ -1214,13 +1214,29 @@ class Ventana(QMainWindow):
             self.stack.addWidget(pagina)
         self.grupo.idClicked.connect(self.ir)
         b.addStretch(1)
+        # Gato de la barra lateral (solo en los estilos Gatitos y Tinta)
+        self.gato = QLabel()
+        self.gato.setObjectName("gato")
+        self.gato.setAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+        pm = QPixmap(tema.gato())
+        if not pm.isNull():
+            self.gato.setPixmap(pm.scaledToWidth(150, Qt.SmoothTransformation))
+        b.addWidget(self.gato)
         self.lbl_disp = QLabel("")
         self.lbl_disp.setObjectName("dispositivo")
         self.lbl_disp.setWordWrap(True)
         b.addWidget(self.lbl_disp)
 
         h.addWidget(barra)
-        h.addWidget(self.stack, 1)
+        # Contenido con la franja de gotas de tinta arriba (Gatitos y Tinta)
+        derecha = QWidget()
+        dv = QVBoxLayout(derecha)
+        dv.setContentsMargins(0, 0, 0, 0)
+        dv.setSpacing(0)
+        self.gotas = tema.Gotas.widget(lambda: tema.color_barra(tema.nombre(self.cfg)))
+        dv.addWidget(self.gotas)
+        dv.addWidget(self.stack, 1)
+        h.addWidget(derecha, 1)
         self.setCentralWidget(central)
         self.ir(0)
 
@@ -1240,6 +1256,10 @@ class Ventana(QMainWindow):
 
     def aplicar_tema(self, nombre: str):
         QApplication.instance().setStyleSheet(tema.hoja(nombre))
+        gatos = tema.con_gatos(nombre)
+        self.gato.setVisible(gatos)
+        self.gotas.setVisible(gatos)
+        self.gotas.update()
         self.setWindowIcon(icono(tema.color(nombre, "acento")))
         if hasattr(self, "historial"):
             self.historial.visor.refrescar_colores()

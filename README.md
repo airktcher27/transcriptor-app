@@ -11,6 +11,10 @@ con doble clic · temas Claro, Oscuro y Negro.
 historial) · renombrarlos (Entrevistador / Paciente) y corregir a quién pertenece cada fragmento con
 clic derecho · anonimizar nombres al exportar (iniciales o seudónimos, con sugerencias).
 
+**v0.4.0:** dos estilos nuevos en Ajustes → Estilo: **Gatitos** (azul tinta, durazno y blanco, letras Fredoka y Nunito) y
+**Tinta** (blanco y negro con contornos gruesos, letras Montserrat y Nunito). Los dos tienen barra lateral oscura, una franja de
+gotas de tinta arriba y un gato al pie de la barra (de una colección de ilustraciones de uso libre, en `transcriptor/img/`).
+
 **v0.3.0:** los tres estilos del sistema de diseño de tus apps (Ajustes → Estilo: Sereno, Daylight o Panel),
 cada uno en modo Claro, Oscuro o Negro, con sus fuentes incluidas en `transcriptor/fuentes/` (licencia OFL).
 

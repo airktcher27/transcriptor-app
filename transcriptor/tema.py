@@ -1,4 +1,4 @@
-"""Apariencia: los tres estilos del sistema de diseño de tus apps (Sereno, Daylight, Panel), cada uno en
+"""Apariencia: los estilos del sistema de diseño de tus apps (Sereno, Daylight, Panel, Gatitos y Tinta), cada uno en
 modo Claro, Oscuro o Negro (OLED). Los colores son los mismos de temas.css en las apps web.
 
 Un "nombre" de apariencia es "estilo:modo" (p. ej. "sereno:oscuro"); `nombre(cfg)` lo arma desde los ajustes.
@@ -6,7 +6,9 @@ Las fuentes van en transcriptor/fuentes/ (licencia OFL) y se cargan con `cargar_
 """
 from pathlib import Path
 
-ESTILOS = {"sereno": "Sereno", "daylight": "Daylight", "panel": "Panel"}
+ESTILOS = {"sereno": "Sereno", "daylight": "Daylight", "panel": "Panel", "gatitos": "Gatitos", "tinta": "Tinta"}
+# Estilos con contorno grueso, barra de gotas de tinta y un gato en la barra lateral
+CON_GATOS = ("gatitos", "tinta")
 NOMBRES = {"claro": "Claro", "oscuro": "Oscuro", "negro": "Negro (OLED)"}  # modos
 
 # Colores de cada estilo en claro y oscuro (bg, surface, surface-2, line, ink, muted, accent, on-accent,
@@ -27,6 +29,21 @@ _BASE = {
         "oscuro": ("#161714", "#23241f", "#2e2f29", "#34352f", "#ecebe4", "#a3a499", "#ee6b2f", "#161714", "#3a2a20", "#8cc084", "#f08a5d"),
         "negro": ("#000000", "#111210", "#1c1d19", "#262722"),
     },
+    "gatitos": {
+        "claro": ("#fbf7f0", "#ffffff", "#fde6d0", "#1e1b33", "#1e1b33", "#55516b", "#f9c393", "#1e1b33", "#fde6d0", "#2f7349", "#b8402a"),
+        "oscuro": ("#1e1b33", "#2a2744", "#383452", "#f7f2ea", "#f7f2ea", "#bdb8d2", "#f9c393", "#1e1b33", "#383452", "#7fc79a", "#f0907a"),
+        "negro": ("#000000", "#12111c", "#1f1d30", "#f7f2ea"),
+    },
+    "tinta": {
+        "claro": ("#f3f2ee", "#ffffff", "#e9e8e3", "#111111", "#111111", "#555555", "#111111", "#ffffff", "#e4e3de", "#2f7349", "#b8402a"),
+        "oscuro": ("#121212", "#1c1c1c", "#2a2a2a", "#f2f2f2", "#f2f2f2", "#b0b0b0", "#f2f2f2", "#111111", "#2e2e2e", "#7fc79a", "#f0907a"),
+        "negro": ("#000000", "#0e0e0e", "#1a1a1a", "#f2f2f2"),
+    },
+}
+# Color de la barra lateral y de la franja de gotas en Gatitos y Tinta (con su texto)
+BARRA = {
+    "gatitos": {"claro": ("#1e1b33", "#f7f2ea"), "oscuro": ("#14122a", "#f7f2ea"), "negro": ("#000000", "#f7f2ea")},
+    "tinta": {"claro": ("#111111", "#f2f2f2"), "oscuro": ("#000000", "#f2f2f2"), "negro": ("#000000", "#f2f2f2")},
 }
 _CLAVES = ("fondo", "superficie", "superficie2", "borde", "texto", "sec", "acento", "acento_txt", "sel", "ok", "error")
 
@@ -41,6 +58,12 @@ FORMA = {
     "panel": {"cuerpo": '"Space Grotesk", "Segoe UI Variable", "Segoe UI", sans-serif',
               "titulos": '"Space Grotesk", "Segoe UI Variable", "Segoe UI", sans-serif', "peso_titulos": 600,
               "radio": 12, "radio_control": 7},
+    "gatitos": {"cuerpo": '"Nunito", "Segoe UI Variable", "Segoe UI", sans-serif',
+                "titulos": '"Fredoka", "Nunito", "Segoe UI", sans-serif', "peso_titulos": 600,
+                "radio": 24, "radio_control": 18},
+    "tinta": {"cuerpo": '"Nunito", "Segoe UI Variable", "Segoe UI", sans-serif',
+              "titulos": '"Montserrat", "Segoe UI Variable", "Segoe UI", sans-serif', "peso_titulos": 800,
+              "radio": 22, "radio_control": 18},
 }
 
 
@@ -155,9 +178,83 @@ QDialog {{ background: {fondo}; }}
 """
 
 
+# Capa extra de Gatitos y Tinta: contornos gruesos, botones en píldora y barra lateral oscura
+QSS_GATOS = """
+#barra {{ background: {barra}; border-right: 2px solid {borde}; }}
+#barra QPushButton {{ color: {barra_txt}; border-radius: 16px; padding: 9px 16px; }}
+#barra QPushButton:hover {{ background: rgba(255,255,255,0.12); color: {barra_txt}; }}
+#barra QPushButton:checked {{ background: {acento_barra}; color: {acento_barra_txt}; font-weight: 700; }}
+#marca {{ color: {barra_txt}; }}
+#dispositivo {{ color: {barra_txt}; }}
+#gato {{ background: transparent; }}
+#tarjeta, QListWidget {{ border: 2px solid {borde}; }}
+#zona {{ border: 2.5px dashed {borde}; }}
+QPushButton {{ border: 2px solid {borde}; border-radius: 17px; padding: 7px 18px; font-weight: 600; }}
+QPushButton#primario {{ border: 2px solid {borde}; }}
+QPushButton#plano {{ border: none; }}
+QPushButton#play {{ border: 2px solid {borde}; }}
+QLineEdit, QComboBox, QPlainTextEdit {{ border: 2px solid {borde}; }}
+QCheckBox::indicator {{ border: 2px solid {borde}; }}
+"""
+
+
+def con_gatos(n: str) -> bool:
+    return _partes(n)[0] in CON_GATOS
+
+
+def color_barra(n: str) -> str:
+    e, m = _partes(n)
+    return BARRA[e][m][0] if e in BARRA else PALETAS[f"{e}:{m}"]["superficie"]
+
+
 def hoja(n: str) -> str:
     e, m = _partes(n)
-    return QSS.format(**PALETAS[f"{e}:{m}"], **FORMA[e])
+    p = PALETAS[f"{e}:{m}"]
+    q = QSS.format(**p, **FORMA[e])
+    if e in CON_GATOS:
+        barra, barra_txt = BARRA[e][m]
+        # En la barra oscura el botón activo va en durazno (Gatitos) o en blanco (Tinta)
+        acento_barra = "#f9c393" if e == "gatitos" else "#f2f2f2"
+        q += QSS_GATOS.format(**p, barra=barra, barra_txt=barra_txt, acento_barra=acento_barra,
+                              acento_barra_txt="#111111" if e == "tinta" else "#1e1b33")
+    return q
+
+
+def gato(nombre_archivo: str = "gato.png") -> str:
+    """Ruta del gato de la barra lateral (de una colección de ilustraciones de uso libre)."""
+    return str(Path(__file__).parent / "img" / nombre_archivo)
+
+
+class Gotas:
+    """Dibuja la franja de gotas de tinta (la misma forma que en las apps web) sobre un QWidget."""
+    @staticmethod
+    def widget(n_func):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QPainter, QPainterPath
+        from PySide6.QtWidgets import QWidget
+
+        class _Franja(QWidget):
+            def __init__(self):
+                super().__init__()
+                self.setFixedHeight(30)
+                self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+            def paintEvent(self, _):
+                w = self.width()
+                sx, sy = w / 390, self.height() / 34
+                c = QPainterPath()
+                c.setFillRule(Qt.WindingFill)  # las gotas se unen a la franja en vez de recortarse
+                # Gotas (x centro, ancho, largo) repartidas como en gatitos.css
+                c.addRect(0, 0, w, 8 * sy)
+                for x, a, l in ((22, 14, 16), (60, 16, 27), (110, 12, 17), (160, 18, 33), (214, 13, 18),
+                                (266, 16, 29), (318, 12, 19), (366, 15, 24)):
+                    cx, r = x * sx, a * sx / 2
+                    c.addRoundedRect(cx - r, 0, 2 * r, l * sy, r, r)
+                p = QPainter(self)
+                p.setRenderHint(QPainter.Antialiasing)
+                p.fillPath(c, QColor(n_func()))
+                p.end()
+        return _Franja()
 
 
 def color(n: str, clave: str) -> str:
