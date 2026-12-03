@@ -1,57 +1,112 @@
-"""Temas claro, oscuro y Negro (OLED). Todos los colores viven aquí."""
+"""Apariencia: los tres estilos del sistema de diseño de tus apps (Sereno, Daylight, Panel), cada uno en
+modo Claro, Oscuro o Negro (OLED). Los colores son los mismos de temas.css en las apps web.
 
-PALETAS = {
-    "claro": {
-        "fondo": "#f6f5f2", "superficie": "#ffffff", "superficie2": "#efede8",
-        "borde": "#e2dfd8", "texto": "#1d1b18", "sec": "#6b665e",
-        "acento": "#6d4aff", "acento_txt": "#ffffff", "sel": "#e7e1ff",
-        "ok": "#1f9d55", "error": "#d64545",
+Un "nombre" de apariencia es "estilo:modo" (p. ej. "sereno:oscuro"); `nombre(cfg)` lo arma desde los ajustes.
+Las fuentes van en transcriptor/fuentes/ (licencia OFL) y se cargan con `cargar_fuentes()`.
+"""
+from pathlib import Path
+
+ESTILOS = {"sereno": "Sereno", "daylight": "Daylight", "panel": "Panel"}
+NOMBRES = {"claro": "Claro", "oscuro": "Oscuro", "negro": "Negro (OLED)"}  # modos
+
+# Colores de cada estilo en claro y oscuro (bg, surface, surface-2, line, ink, muted, accent, on-accent,
+# accent-soft, ok, alert). Negro = oscuro con fondo, superficies y líneas casi negras.
+_BASE = {
+    "sereno": {
+        "claro": ("#f2ede3", "#fbf8f2", "#e3e6d6", "#e2dacb", "#23291f", "#5e6357", "#33452f", "#f2ede3", "#dce3d0", "#3d7339", "#b5462e"),
+        "oscuro": ("#1a1d18", "#23271f", "#2d3328", "#363c31", "#ece8dd", "#a6a898", "#a9c29a", "#172014", "#2f3a2a", "#7db874", "#e07a5f"),
+        "negro": ("#000000", "#0e100d", "#181b16", "#22261f"),
     },
-    "oscuro": {
-        "fondo": "#16161a", "superficie": "#1f1f24", "superficie2": "#27272e",
-        "borde": "#2f2f37", "texto": "#ececf1", "sec": "#9a9aa6",
-        "acento": "#8b6dff", "acento_txt": "#ffffff", "sel": "#2e2850",
-        "ok": "#3ccf7a", "error": "#ff6b6b",
+    "daylight": {
+        "claro": ("#f7f5f0", "#ffffff", "#e6e8f8", "#e8e6ef", "#1d2252", "#565b80", "#1d2252", "#ffffff", "#dadff6", "#2f7349", "#c2492f"),
+        "oscuro": ("#14162b", "#1d2040", "#2a2e58", "#2e3263", "#ecedfa", "#a3a7cc", "#f7de7e", "#14162b", "#2a2e58", "#6fc08f", "#ef8a6e"),
+        "negro": ("#000000", "#0c0d1a", "#171932", "#1f2242"),
     },
-    "negro": {
-        "fondo": "#000000", "superficie": "#000000", "superficie2": "#0d0d10",
-        "borde": "#1d1d22", "texto": "#e6e6ea", "sec": "#8a8a94",
-        "acento": "#8b6dff", "acento_txt": "#ffffff", "sel": "#1c1733",
-        "ok": "#3ccf7a", "error": "#ff6b6b",
+    "panel": {
+        "claro": ("#e4e6d3", "#f4f5ea", "#d6d9c2", "#c6c9b0", "#1e201b", "#4a4d40", "#ee6b2f", "#161714", "#f6d3bf", "#3e7b45", "#b23a1e"),
+        "oscuro": ("#161714", "#23241f", "#2e2f29", "#34352f", "#ecebe4", "#a3a499", "#ee6b2f", "#161714", "#3a2a20", "#8cc084", "#f08a5d"),
+        "negro": ("#000000", "#111210", "#1c1d19", "#262722"),
     },
 }
-NOMBRES = {"claro": "Claro", "oscuro": "Oscuro", "negro": "Negro (OLED)"}
+_CLAVES = ("fondo", "superficie", "superficie2", "borde", "texto", "sec", "acento", "acento_txt", "sel", "ok", "error")
+
+# Letra y forma de cada estilo. Si una fuente no carga, Qt usa la siguiente de la lista.
+FORMA = {
+    "sereno": {"cuerpo": '"Manrope", "Segoe UI Variable", "Segoe UI", sans-serif',
+               "titulos": '"Fraunces", Georgia, serif', "peso_titulos": 400,
+               "radio": 16, "radio_control": 12},
+    "daylight": {"cuerpo": '"Outfit", "Segoe UI Variable", "Segoe UI", sans-serif',
+                 "titulos": '"Outfit", "Segoe UI Variable", "Segoe UI", sans-serif', "peso_titulos": 500,
+                 "radio": 18, "radio_control": 14},
+    "panel": {"cuerpo": '"Space Grotesk", "Segoe UI Variable", "Segoe UI", sans-serif',
+              "titulos": '"Space Grotesk", "Segoe UI Variable", "Segoe UI", sans-serif', "peso_titulos": 600,
+              "radio": 12, "radio_control": 7},
+}
+
+
+def _paleta(estilo: str, modo: str) -> dict:
+    b = _BASE.get(estilo, _BASE["sereno"])
+    if modo == "negro":
+        oscuro = dict(zip(_CLAVES, b["oscuro"]))
+        oscuro.update(dict(zip(_CLAVES[:4], b["negro"])))
+        return oscuro
+    return dict(zip(_CLAVES, b.get(modo, b["oscuro"])))
+
+
+PALETAS = {f"{e}:{m}": _paleta(e, m) for e in ESTILOS for m in NOMBRES}
+
+
+def nombre(cfg) -> str:
+    """Clave de apariencia a partir de los ajustes (estilo y modo)."""
+    e = cfg["estilo"] if cfg["estilo"] in ESTILOS else "sereno"
+    m = cfg["tema"] if cfg["tema"] in NOMBRES else "oscuro"
+    return f"{e}:{m}"
+
+
+def _partes(n: str):
+    e, _, m = (n or "").partition(":")
+    if e not in ESTILOS:  # nombres viejos ("claro", "oscuro", "negro")
+        e, m = "sereno", e
+    return e, (m if m in NOMBRES else "oscuro")
+
+
+def cargar_fuentes() -> None:
+    """Registra en Qt las fuentes que vienen con el programa (llamar después de crear QApplication)."""
+    from PySide6.QtGui import QFontDatabase
+    for f in sorted((Path(__file__).parent / "fuentes").glob("*.ttf")):
+        QFontDatabase.addApplicationFont(str(f))
+
 
 QSS = """
-* {{ font-family: "Segoe UI Variable", "Segoe UI", "Inter", sans-serif; font-size: 10pt; }}
+* {{ font-family: {cuerpo}; font-size: 10pt; }}
 QWidget {{ background: {fondo}; color: {texto}; }}
 QToolTip {{ background: {superficie2}; color: {texto}; border: 1px solid {borde}; padding: 4px; }}
 
 #barra {{ background: {superficie}; border-right: 1px solid {borde}; }}
-#barra QPushButton {{ text-align: left; padding: 9px 14px; border: none; border-radius: 8px;
+#barra QPushButton {{ text-align: left; padding: 9px 14px; border: none; border-radius: {radio_control}px;
     background: transparent; color: {sec}; font-size: 10.5pt; }}
 #barra QPushButton:hover {{ background: {superficie2}; color: {texto}; }}
-#barra QPushButton:checked {{ background: {sel}; color: {texto}; font-weight: 600; }}
-#marca {{ font-size: 13pt; font-weight: 700; padding: 6px 14px 14px 14px; background: transparent; }}
+#barra QPushButton:checked {{ background: {acento}; color: {acento_txt}; font-weight: 600; }}
+#marca {{ font-family: {titulos}; font-size: 15pt; font-weight: {peso_titulos}; padding: 6px 14px 14px 14px; background: transparent; }}
 #dispositivo {{ color: {sec}; font-size: 8.5pt; padding: 0 14px; background: transparent; }}
 
-#titulo {{ font-size: 16pt; font-weight: 700; }}
+#titulo {{ font-family: {titulos}; font-size: 20pt; font-weight: {peso_titulos}; }}
 #sub, .sec {{ color: {sec}; }}
 #sub {{ background: transparent; }}
 
-#zona {{ border: 2px dashed {borde}; border-radius: 14px; background: {superficie};
+#zona {{ border: 2px dashed {borde}; border-radius: {radio}px; background: {superficie};
     color: {sec}; font-size: 11pt; padding: 26px; }}
 #zona[activa="true"] {{ border-color: {acento}; color: {texto}; background: {sel}; }}
 
-#tarjeta {{ background: {superficie}; border: 1px solid {borde}; border-radius: 12px; }}
+#tarjeta {{ background: {superficie}; border: 1px solid {superficie}; border-radius: {radio}px; }}
 #tarjeta QLabel {{ background: transparent; }}
 #nombreTarea {{ font-weight: 600; }}
 #estadoTarea {{ color: {sec}; font-size: 9pt; }}
 #estadoTarea[tipo="ok"] {{ color: {ok}; }}
 #estadoTarea[tipo="error"] {{ color: {error}; }}
 
-QPushButton {{ background: {superficie2}; border: 1px solid {borde}; border-radius: 8px;
-    padding: 6px 14px; color: {texto}; }}
+QPushButton {{ background: {superficie2}; border: 1px solid {superficie2}; border-radius: {radio_control}px;
+    padding: 7px 16px; color: {texto}; }}
 QPushButton:hover {{ border-color: {acento}; }}
 QPushButton:disabled {{ color: {sec}; }}
 QPushButton#primario {{ background: {acento}; color: {acento_txt}; border: none; font-weight: 600; }}
@@ -62,15 +117,16 @@ QPushButton#play {{ background: {acento}; color: {acento_txt}; border: none; bor
     min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px; font-size: 12pt; padding: 0; }}
 
 QLineEdit, QComboBox, QPlainTextEdit {{ background: {superficie}; border: 1px solid {borde};
-    border-radius: 8px; padding: 6px 10px; selection-background-color: {acento}; }}
+    border-radius: {radio_control}px; padding: 6px 10px; selection-background-color: {acento};
+    selection-color: {acento_txt}; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {acento}; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QComboBox QAbstractItemView {{ background: {superficie}; border: 1px solid {borde};
     selection-background-color: {sel}; selection-color: {texto}; }}
 
-QListWidget {{ background: {superficie}; border: 1px solid {borde}; border-radius: 10px;
-    padding: 4px; outline: none; }}
-QListWidget::item {{ padding: 7px 8px; border-radius: 6px; }}
+QListWidget {{ background: {superficie}; border: 1px solid {superficie}; border-radius: {radio}px;
+    padding: 6px; outline: none; }}
+QListWidget::item {{ padding: 7px 8px; border-radius: {radio_control}px; }}
 QListWidget::item:hover {{ background: {superficie2}; }}
 QListWidget::item:selected {{ background: {sel}; color: {texto}; }}
 QListWidget#segmentos::item {{ padding: 6px 8px; }}
@@ -99,9 +155,11 @@ QDialog {{ background: {fondo}; }}
 """
 
 
-def hoja(nombre: str) -> str:
-    return QSS.format(**PALETAS.get(nombre, PALETAS["oscuro"]))
+def hoja(n: str) -> str:
+    e, m = _partes(n)
+    return QSS.format(**PALETAS[f"{e}:{m}"], **FORMA[e])
 
 
-def color(nombre_tema: str, clave: str) -> str:
-    return PALETAS.get(nombre_tema, PALETAS["oscuro"])[clave]
+def color(n: str, clave: str) -> str:
+    e, m = _partes(n)
+    return PALETAS[f"{e}:{m}"][clave]

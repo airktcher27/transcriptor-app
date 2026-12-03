@@ -585,7 +585,7 @@ class Visor(QWidget):
             self.segs.setCurrentRow(fila)
 
     def _html(self, s: dict) -> str:
-        sec = tema.color(self.cfg["tema"], "sec")
+        sec = tema.color(tema.nombre(self.cfg), "sec")
         h = s.get("hablante")
         quien = (f"<b style='color:{self.colores.get(h, sec)}'>{html.escape(h)}:</b> " if h else "")
         return (f"<table width='100%' cellspacing='0' cellpadding='0'><tr>"
@@ -612,7 +612,7 @@ class Visor(QWidget):
     def mostrar_estado(self, texto: str, error: bool = False):
         self.estado.setVisible(bool(texto))
         self.estado.setText(texto)
-        col = tema.color(self.cfg["tema"], "error") if error else ""
+        col = tema.color(tema.nombre(self.cfg), "error") if error else ""
         self.estado.setStyleSheet(f"color: {col};" if col else "")
 
     def fin_hablantes(self, trans_id: int, msg: str = "", error: bool = False):
@@ -1053,12 +1053,19 @@ class PaginaAjustes(QWidget):
             h.addStretch(1)
             lay.addLayout(h)
 
+        self.estilo = QComboBox()
+        for k, n in tema.ESTILOS.items():
+            self.estilo.addItem(n, k)
+        self.estilo.setCurrentIndex(max(0, self.estilo.findData(cfg["estilo"])))
+        self.estilo.currentIndexChanged.connect(self._tema)
+        fila("Estilo", self.estilo)
+
         self.tema = QComboBox()
         for k, n in tema.NOMBRES.items():
             self.tema.addItem(n, k)
         self.tema.setCurrentIndex(max(0, self.tema.findData(cfg["tema"])))
         self.tema.currentIndexChanged.connect(self._tema)
-        fila("Tema", self.tema)
+        fila("Modo", self.tema)
 
         self.modelo = QComboBox()
         for k, (_, n) in MODELOS.items():
@@ -1144,9 +1151,9 @@ class PaginaAjustes(QWidget):
             self.token_cambiado.emit(v)
 
     def _tema(self):
-        k = self.tema.currentData()
-        self.cfg["tema"] = k
-        self.tema_cambiado.emit(k)
+        self.cfg["estilo"] = self.estilo.currentData()
+        self.cfg["tema"] = self.tema.currentData()
+        self.tema_cambiado.emit(tema.nombre(self.cfg))
 
     def _elegir(self):
         d = QFileDialog.getExistingDirectory(self, "Carpeta de exportación", self.carpeta.text())
@@ -1225,7 +1232,7 @@ class Ventana(QMainWindow):
         self.motor.token_hf = self.cfg["token_hf"]
         self.ajustes.token_cambiado.connect(lambda v: setattr(self.motor, "token_hf", v))
         self.motor.start()
-        self.aplicar_tema(self.cfg["tema"])
+        self.aplicar_tema(tema.nombre(self.cfg))
 
     def ir(self, i: int):
         self.grupo.button(i).setChecked(True)
@@ -1383,6 +1390,7 @@ def main():
             pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP)
+    tema.cargar_fuentes()
     w = Ventana()
     w.show()
     codigo = app.exec()

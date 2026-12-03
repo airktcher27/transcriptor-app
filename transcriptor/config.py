@@ -26,7 +26,8 @@ def _documentos() -> Path:
 
 
 DEFAULTS = {
-    "tema": "oscuro",          # claro | oscuro | negro
+    "estilo": "sereno",        # sereno | daylight | panel (sistema de diseño de tus apps)
+    "tema": "oscuro",          # modo: claro | oscuro | negro
     "modelo": "rapido",        # rapido | preciso
     "idioma": "es",            # es | en | pt | auto
     "carpeta_export": str(_documentos() / "Transcripciones"),

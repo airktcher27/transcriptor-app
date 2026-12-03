@@ -11,6 +11,9 @@ con doble clic · temas Claro, Oscuro y Negro.
 historial) · renombrarlos (Entrevistador / Paciente) y corregir a quién pertenece cada fragmento con
 clic derecho · anonimizar nombres al exportar (iniciales o seudónimos, con sugerencias).
 
+**v0.3.0:** los tres estilos del sistema de diseño de tus apps (Ajustes → Estilo: Sereno, Daylight o Panel),
+cada uno en modo Claro, Oscuro o Negro, con sus fuentes incluidas en `transcriptor/fuentes/` (licencia OFL).
+
 ## Instalar (Windows)
 
 1. Clona o descarga el repo en una carpeta **fuera de `Lecturas`** (las dependencias de la GPU
