@@ -1354,7 +1354,27 @@ class Ventana(QMainWindow):
         e.accept()
 
 
+def _registro():
+    """Con pythonw (acceso directo) no hay consola: sys.stdout/stderr son None y
+    cualquier librería que imprima algo (barras de descarga de Hugging Face,
+    avisos de pyannote…) revienta con «'NoneType' object has no attribute 'write'».
+    Se redirige todo a un archivo de registro, que además sirve para diagnosticar."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    ruta = carpeta_datos() / "registro.log"
+    try:
+        if ruta.exists() and ruta.stat().st_size > 2_000_000:
+            ruta.replace(ruta.with_suffix(".log.1"))
+        f = open(ruta, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        f = open(os.devnull, "w")
+    f.write(f"\n===== {datetime.now():%Y-%m-%d %H:%M:%S} · {APP} v{__version__} =====\n")
+    sys.stdout = sys.stdout or f
+    sys.stderr = sys.stderr or f
+
+
 def main():
+    _registro()
     if os.name == "nt":
         try:
             import ctypes

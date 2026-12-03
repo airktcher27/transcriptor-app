@@ -10,6 +10,7 @@ import queue
 import sys
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -130,6 +131,7 @@ class Motor(QThread):
             except Cancelada:
                 self.fallo.emit(t.id, "Cancelada")
             except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
                 self.fallo.emit(t.id, f"{type(e).__name__}: {e}")
             finally:
                 with self._lock:
@@ -213,6 +215,7 @@ class Motor(QThread):
             except Cancelada:
                 raise
             except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
                 aviso = f"Transcrita, pero no se separaron los hablantes: {e}"
                 for sg in segs:
                     sg.pop("palabras", None)
