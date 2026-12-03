@@ -1,4 +1,6 @@
 faster-whisper>=1.1.0
+# PyAV 19 quitó un parámetro que faster-whisper usa al abrir el audio
+av>=12,<19
 PySide6>=6.6
 python-docx>=1.1
 # Librerías de CUDA 12 / cuDNN 9 para la GPU (no hace falta instalar CUDA aparte)
