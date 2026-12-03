@@ -1,5 +1,7 @@
 """Interfaz del Transcriptor (PySide6)."""
 import bisect
+import html
+import json
 import os
 import subprocess
 import sys
@@ -7,20 +9,27 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QDesktopServices, QIcon,
+                           QPainter, QPalette, QPixmap, QTextDocument)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
-    QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
     QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSlider,
-    QSplitter, QStackedWidget, QVBoxLayout, QWidget,
+    QSplitter, QStackedWidget, QVBoxLayout, QWidget, QMenu, QStyle, QStyledItemDelegate,
+    QStyleOptionViewItem, QAbstractItemView,
 )
 
 from . import APP, __version__, tema
 from .config import Config, carpeta_datos
 from .db import Historial
+from . import anonimizar as anon
+from . import hablantes as hab
 from .exportar import FORMATOS, exportar, hms
 from .motor import EXTENSIONES, IDIOMAS, MODELOS, Motor, Tarea
+
+COLORES_HABLANTES = ["#8b6dff", "#20a594", "#e07b2e", "#d4498c", "#3d8ee0", "#8fae2c"]
+NUM_HABLANTES = [("Automático", None), ("2", 2), ("3", 3), ("4", 4), ("5", 5)]
 
 FILTRO_ARCHIVOS = "Audio y video (" + " ".join(f"*{e}" for e in sorted(EXTENSIONES)) + ")"
 
@@ -91,7 +100,8 @@ class TarjetaTarea(QFrame):
         self.nombre.setObjectName("nombreTarea")
         self.nombre.setToolTip(tarea.ruta)
         fila.addWidget(self.nombre, 1)
-        etiqueta = QLabel(f"{MODELOS[tarea.modelo][1]} · {IDIOMAS[tarea.idioma]}")
+        extra = " · hablantes" if tarea.hablantes else ""
+        etiqueta = QLabel(f"{MODELOS[tarea.modelo][1]} · {IDIOMAS[tarea.idioma]}{extra}")
         etiqueta.setObjectName("estadoTarea")
         fila.addWidget(etiqueta)
         self.boton = QPushButton("Cancelar")
@@ -141,8 +151,14 @@ class TarjetaTarea(QFrame):
         self.barra.setValue(1000)
         dur = hms(r.get("duracion") or 0)
         tardo = hms(r.get("segundos") or 0)
-        self.estado.setText(f"Lista · {dur} de audio en {tardo} · {r.get('dispositivo', '')}")
+        n_h = len({s.get("hablante") for s in r["segmentos"] if s.get("hablante")})
+        extra = f" · {n_h} hablantes" if n_h else ""
+        self.estado.setText(f"Lista · {dur} de audio en {tardo}{extra} · {r.get('dispositivo', '')}")
         self._tipo("ok")
+        if r.get("aviso"):
+            self.estado.setText(r["aviso"])
+            self.estado.setToolTip(r["aviso"])
+            self._tipo("error")
         self.boton.setText("Abrir")
         self.boton.setEnabled(True)
 
@@ -206,6 +222,25 @@ class PaginaCola(QWidget):
             self.idioma.addItem(nombre, k)
         self.idioma.setCurrentIndex(max(0, self.idioma.findData(cfg["idioma"])))
         opciones.addWidget(self.idioma)
+        opciones.addSpacing(16)
+        self.hablantes = QCheckBox("Separar hablantes")
+        self.num = QComboBox()
+        for nombre, n in NUM_HABLANTES:
+            self.num.addItem(nombre, n)
+        self.num.setToolTip("Cuántas personas hablan. Si lo sabes, el resultado es más preciso.")
+        self.num.setCurrentIndex(max(0, self.num.findData(cfg["num_hablantes"])))
+        if hab.disponible():
+            self.hablantes.setChecked(bool(cfg["separar_hablantes"]))
+            self.hablantes.setToolTip("Para entrevistas: marca quién dice cada cosa")
+        else:
+            self.hablantes.setEnabled(False)
+            self.hablantes.setToolTip("Falta el componente: ejecuta instalar_hablantes.bat")
+        self.num.setEnabled(self.hablantes.isChecked())
+        self.hablantes.toggled.connect(self.num.setEnabled)
+        self.hablantes.toggled.connect(lambda v: cfg.__setitem__("separar_hablantes", v))
+        self.num.currentIndexChanged.connect(lambda: cfg.__setitem__("num_hablantes", self.num.currentData()))
+        opciones.addWidget(self.hablantes)
+        opciones.addWidget(self.num)
         opciones.addStretch(1)
         lay.addLayout(opciones)
 
@@ -234,8 +269,10 @@ class PaginaCola(QWidget):
         lay.addWidget(scroll, 1)
         self.tarjetas: dict[int, TarjetaTarea] = {}
 
-    def opciones(self) -> tuple[str, str]:
-        return self.modelo.currentData(), self.idioma.currentData()
+    def opciones(self) -> dict:
+        h = self.hablantes.isChecked()
+        return {"modelo": self.modelo.currentData(), "idioma": self.idioma.currentData(),
+                "hablantes": h, "num_hablantes": self.num.currentData() if h else None}
 
     def _elegir(self):
         rutas, _ = QFileDialog.getOpenFileNames(self, "Elegir audios o videos", "", FILTRO_ARCHIVOS)
@@ -265,15 +302,140 @@ class PaginaCola(QWidget):
 # ════════════════════════════════════════════════════════════════════════
 #  Visor de una transcripción (con reproductor)
 # ════════════════════════════════════════════════════════════════════════
+class ListaSegmentos(QListWidget):
+    """Lista que recalcula la altura de cada fragmento al cambiar de ancho."""
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.doItemsLayout()
+
+
+class DelegadoFragmento(QStyledItemDelegate):
+    """Dibuja cada fragmento como HTML: tiempo en gris, hablante en color, texto."""
+    ROL = Qt.UserRole + 1
+    MARGEN = 8
+
+    def _doc(self, option, index, ancho) -> QTextDocument:
+        doc = QTextDocument()
+        doc.setDefaultFont(option.font)
+        doc.setDocumentMargin(0)
+        doc.setHtml(index.data(self.ROL) or "")
+        doc.setTextWidth(max(ancho, 50))
+        return doc
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        estilo = opt.widget.style() if opt.widget else QApplication.style()
+        estilo.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        doc = self._doc(opt, index, opt.rect.width() - 2 * self.MARGEN)
+        painter.save()
+        painter.translate(opt.rect.left() + self.MARGEN, opt.rect.top() + 5)
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        ctx.palette.setColor(QPalette.Text, opt.palette.color(QPalette.Text))
+        doc.documentLayout().draw(painter, ctx)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        vista = self.parent()
+        ancho = vista.viewport().width() - 12 if vista else 400
+        doc = self._doc(option, index, ancho - 2 * self.MARGEN)
+        return QSize(ancho, int(doc.size().height()) + 10)
+
+
+class DialogoHablantes(QDialog):
+    """Renombrar hablantes (p. ej. Hablante 1 → Entrevistador)."""
+
+    def __init__(self, lista: list[tuple[str, int]], muestras: dict[str, str], padre=None):
+        super().__init__(padre)
+        self.setWindowTitle("Hablantes")
+        self.setMinimumWidth(520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(10)
+        tl = QLabel("Ponle nombre a cada voz")
+        tl.setStyleSheet("font-weight: 600; font-size: 11pt;")
+        lay.addWidget(tl)
+        nota = QLabel("Si dos voces son la misma persona, dales el mismo nombre y se unen.")
+        nota.setObjectName("sub")
+        nota.setWordWrap(True)
+        lay.addWidget(nota)
+
+        self.campos: dict[str, QLineEdit] = {}
+        for i, (nombre, n) in enumerate(lista):
+            caja = QFrame()
+            caja.setObjectName("tarjeta")
+            cl = QVBoxLayout(caja)
+            cl.setContentsMargins(12, 10, 12, 10)
+            fila = QHBoxLayout()
+            punto = QLabel("●")
+            punto.setStyleSheet(f"color: {COLORES_HABLANTES[i % len(COLORES_HABLANTES)]}; font-size: 13pt;")
+            fila.addWidget(punto)
+            campo = QLineEdit(nombre)
+            self.campos[nombre] = campo
+            fila.addWidget(campo, 1)
+            cnt = QLabel(f"{n} fragmentos")
+            cnt.setObjectName("sub")
+            fila.addWidget(cnt)
+            cl.addLayout(fila)
+            m = QLabel("«" + muestras.get(nombre, "")[:140] + "»")
+            m.setObjectName("sub")
+            m.setWordWrap(True)
+            cl.addWidget(m)
+            lay.addWidget(caja)
+
+        rap = QHBoxLayout()
+        rap.addWidget(QLabel("Rápido:"))
+        for a, b in (("Entrevistador", "Paciente"), ("Paciente", "Entrevistador"),
+                     ("Terapeuta", "Consultante")):
+            btn = QPushButton(f"{a} / {b}")
+            btn.setObjectName("plano")
+            btn.clicked.connect(lambda _=False, a=a, b=b: self._rapido(a, b))
+            rap.addWidget(btn)
+        rap.addStretch(1)
+        if len(lista) >= 2:
+            lay.addLayout(rap)
+
+        botones = QHBoxLayout()
+        self.repetir = QPushButton("Volver a separar…")
+        self.repetir.setObjectName("plano")
+        self.repetir.clicked.connect(lambda: self.done(2))
+        botones.addWidget(self.repetir)
+        botones.addStretch(1)
+        c = QPushButton("Cancelar")
+        c.clicked.connect(self.reject)
+        ok = QPushButton("Guardar")
+        ok.setObjectName("primario")
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        botones.addWidget(c)
+        botones.addWidget(ok)
+        lay.addSpacing(6)
+        lay.addLayout(botones)
+
+    def _rapido(self, a, b):
+        campos = list(self.campos.values())
+        campos[0].setText(a)
+        campos[1].setText(b)
+
+    def cambios(self) -> list[tuple[str, str]]:
+        return [(viejo, c.text().strip()) for viejo, c in self.campos.items()
+                if c.text().strip() and c.text().strip() != viejo]
+
+
 class Visor(QWidget):
-    cambio = Signal()       # renombrada / eliminada / editada → refrescar historial
+    cambio = Signal()                   # renombrada / eliminada / editada → refrescar historial
+    pedir_hablantes = Signal(int, object)   # trans_id, número de hablantes (o None)
 
     def __init__(self, hist: Historial, cfg: Config):
         super().__init__()
         self.hist, self.cfg = hist, cfg
         self.t: dict | None = None
         self.inicios: list[float] = []
+        self.colores: dict[str, str] = {}
         self._arrastrando = False
+        self.ocupado = False            # separando hablantes en segundo plano
 
         self.player = QMediaPlayer(self)
         self.salida = QAudioOutput(self)
@@ -301,26 +463,29 @@ class Visor(QWidget):
         self.titulo.setObjectName("titulo")
         self.titulo.setWordWrap(True)
         cab.addWidget(self.titulo, 1)
-        for texto, fn, tip in (
-            ("Renombrar", self._renombrar, ""),
-            ("Exportar…", self._exportar, ""),
-            ("Audio", self._mostrar_audio, "Mostrar el archivo de audio en el explorador"),
-            ("Eliminar", self._eliminar, ""),
+        self.btn_hablantes = QPushButton("Hablantes")
+        for texto, fn, tip, nombre, boton in (
+            ("Hablantes", self._hablantes, "Separar o renombrar las voces", "plano", self.btn_hablantes),
+            ("Renombrar", self._renombrar, "", "plano", None),
+            ("Exportar…", self._exportar, "", "primario", None),
+            ("Audio", self._mostrar_audio, "Mostrar el archivo de audio en el explorador", "plano", None),
+            ("Eliminar", self._eliminar, "", "plano", None),
         ):
-            b = QPushButton(texto)
-            if texto == "Exportar…":
-                b.setObjectName("primario")
-            elif texto != "Eliminar":
-                b.setObjectName("plano")
-            else:
-                b.setObjectName("plano")
+            b = boton or QPushButton(texto)
+            b.setObjectName(nombre)
             b.setToolTip(tip)
             b.clicked.connect(fn)
             cab.addWidget(b)
         c.addLayout(cab)
         self.meta = QLabel()
         self.meta.setObjectName("sub")
+        self.meta.setTextFormat(Qt.RichText)
         c.addWidget(self.meta)
+        self.estado = QLabel()
+        self.estado.setObjectName("sub")
+        self.estado.setVisible(False)
+        self.estado.setWordWrap(True)
+        c.addWidget(self.estado)
 
         rep = QHBoxLayout()
         self.play = QPushButton("▶")
@@ -349,13 +514,16 @@ class Visor(QWidget):
         self.aviso_audio.linkActivated.connect(lambda _: self._relocalizar())
         c.addWidget(self.aviso_audio)
 
-        self.segs = QListWidget()
+        self.segs = ListaSegmentos()
         self.segs.setObjectName("segmentos")
-        self.segs.setWordWrap(True)
-        self.segs.setUniformItemSizes(False)
+        self.segs.setItemDelegate(DelegadoFragmento(self.segs))
+        self.segs.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.segs.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.segs.itemClicked.connect(self._saltar)
         self.segs.itemDoubleClicked.connect(self._editar)
-        self.segs.setToolTip("Clic: reproducir desde ahí · Doble clic: corregir el texto")
+        self.segs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.segs.customContextMenuRequested.connect(self._menu)
+        self.segs.setToolTip("Clic: reproducir desde ahí · Doble clic: corregir · Clic derecho: cambiar hablante")
         c.addWidget(self.segs, 1)
 
         lay.addWidget(self.cuerpo, 1)
@@ -371,19 +539,10 @@ class Visor(QWidget):
         self.vacio.setVisible(False)
         self.cuerpo.setVisible(True)
         self.titulo.setText(t["titulo"])
-        partes = [_fecha(t["creada"]), f"duración {hms(t['duracion'] or 0)}",
-                  MODELOS.get(t["modelo"], ("", t["modelo"]))[1], t.get("idioma") or "",
-                  f"{len(t['segmentos'])} fragmentos"]
-        self.meta.setText("  ·  ".join(p for p in partes if p))
-
-        self.segs.clear()
-        self.inicios = [s["inicio"] for s in t["segmentos"]]
-        for s in t["segmentos"]:
-            it = QListWidgetItem(self._texto_item(s))
-            it.setData(Qt.UserRole, s["idx"])
-            self.segs.addItem(it)
+        self._pintar_lista()
 
         if not mismo:
+            self.estado.setVisible(False)
             self.player.stop()
             existe = Path(t["archivo"]).exists()
             self.aviso_audio.setVisible(not existe)
@@ -399,10 +558,43 @@ class Visor(QWidget):
         if idx is not None:
             self.ir_a(idx, reproducir=True)
 
-    @staticmethod
-    def _texto_item(s: dict) -> str:
-        txt = f"{s['hablante']}: {s['texto']}" if s.get("hablante") else s["texto"]
-        return f"{hms(s['inicio']):>8}    {txt}"
+    def _pintar_lista(self, conservar_fila: bool = False):
+        t = self.t
+        fila = self.segs.currentRow()
+        lista = self.hist.hablantes(t["id"])
+        self.colores = {h: COLORES_HABLANTES[i % len(COLORES_HABLANTES)]
+                        for i, (h, _) in enumerate(lista)}
+        partes = [_fecha(t["creada"]), f"duración {hms(t['duracion'] or 0)}",
+                  MODELOS.get(t["modelo"], ("", t["modelo"]))[1], t.get("idioma") or "",
+                  f"{len(t['segmentos'])} fragmentos"]
+        meta = html.escape("  ·  ".join(p for p in partes if p))
+        if lista:
+            meta += "  ·  " + " ".join(
+                f"<span style='color:{self.colores[h]}'>●</span> {html.escape(h)}" for h, _ in lista)
+        self.meta.setText(meta)
+        self.btn_hablantes.setText("Hablantes…" if lista else "Separar hablantes")
+        self.btn_hablantes.setMinimumWidth(self.btn_hablantes.sizeHint().width() + 12)
+        self.segs.clear()
+        self.inicios = [s["inicio"] for s in t["segmentos"]]
+        for s in t["segmentos"]:
+            it = QListWidgetItem()
+            it.setData(Qt.UserRole, s["idx"])
+            it.setData(DelegadoFragmento.ROL, self._html(s))
+            self.segs.addItem(it)
+        if conservar_fila and 0 <= fila < self.segs.count():
+            self.segs.setCurrentRow(fila)
+
+    def _html(self, s: dict) -> str:
+        sec = tema.color(self.cfg["tema"], "sec")
+        h = s.get("hablante")
+        quien = (f"<b style='color:{self.colores.get(h, sec)}'>{html.escape(h)}:</b> " if h else "")
+        return (f"<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+                f"<td width='62' valign='top' style='color:{sec}'>{hms(s['inicio'])}</td>"
+                f"<td valign='top'>{quien}{html.escape(s['texto'])}</td></tr></table>")
+
+    def refrescar_colores(self):
+        if self.t:
+            self._pintar_lista(conservar_fila=True)
 
     def ir_a(self, idx: int, reproducir: bool = False):
         if not self.t or idx >= len(self.t["segmentos"]):
@@ -416,6 +608,22 @@ class Visor(QWidget):
 
     def detener(self):
         self.player.stop()
+
+    def mostrar_estado(self, texto: str, error: bool = False):
+        self.estado.setVisible(bool(texto))
+        self.estado.setText(texto)
+        col = tema.color(self.cfg["tema"], "error") if error else ""
+        self.estado.setStyleSheet(f"color: {col};" if col else "")
+
+    def fin_hablantes(self, trans_id: int, msg: str = "", error: bool = False):
+        self.ocupado = False
+        self.btn_hablantes.setEnabled(True)
+        if self.t and self.t["id"] == trans_id:
+            self.mostrar_estado(msg, error)
+            if not error:
+                self.t = self.hist.obtener(trans_id)
+                self._pintar_lista(conservar_fila=True)
+                self.cambio.emit()
 
     # --- reproductor ------------------------------------------------------
     def _alternar(self):
@@ -442,7 +650,8 @@ class Visor(QWidget):
                 self.segs.scrollToItem(self.segs.item(i), QListWidget.EnsureVisible)
 
     def _saltar(self, it: QListWidgetItem):
-        self.ir_a(it.data(Qt.UserRole), reproducir=True)
+        if len(self.segs.selectedItems()) <= 1:
+            self.ir_a(it.data(Qt.UserRole), reproducir=True)
 
     # --- acciones ---------------------------------------------------------
     def _editar(self, it: QListWidgetItem):
@@ -455,7 +664,88 @@ class Visor(QWidget):
         if ok and texto and texto != s["texto"]:
             self.hist.editar_segmento(self.t["id"], idx, texto)
             s["texto"] = texto
-            it.setText(self._texto_item(s))
+            it.setData(DelegadoFragmento.ROL, self._html(s))
+
+    def _menu(self, pos):
+        it = self.segs.itemAt(pos)
+        if not it:
+            return
+        if not it.isSelected():
+            self.segs.setCurrentItem(it)
+        items = self.segs.selectedItems()
+        idxs = [i.data(Qt.UserRole) for i in items]
+        m = QMenu(self)
+        sub = m.addMenu(f"Asignar a ({len(idxs)})" if len(idxs) > 1 else "Asignar a")
+        for h in self.colores:
+            sub.addAction(h, lambda h=h: self._asignar(idxs, h))
+        if self.colores:
+            sub.addSeparator()
+        sub.addAction("Nuevo hablante…", lambda: self._asignar_nuevo(idxs))
+        if any(self.t["segmentos"][i].get("hablante") for i in idxs):
+            m.addAction("Quitar hablante", lambda: self._asignar(idxs, None))
+        if len(idxs) == 1:
+            m.addSeparator()
+            m.addAction("Corregir texto…", lambda: self._editar(it))
+        m.exec(self.segs.viewport().mapToGlobal(pos))
+
+    def _asignar(self, idxs: list[int], h: str | None):
+        for i in idxs:
+            self.hist.asignar_hablante(self.t["id"], i, h)
+            self.t["segmentos"][i]["hablante"] = h
+        self._pintar_lista(conservar_fila=True)
+
+    def _asignar_nuevo(self, idxs: list[int]):
+        nombre, ok = QInputDialog.getText(self, "Nuevo hablante", "Nombre:",
+                                          text=f"Hablante {len(self.colores) + 1}")
+        if ok and nombre.strip():
+            self._asignar(idxs, nombre.strip())
+
+    def _hablantes(self):
+        if self.ocupado:
+            return
+        lista = self.hist.hablantes(self.t["id"])
+        if not lista:
+            self._separar()
+            return
+        muestras = {}
+        for s in self.t["segmentos"]:
+            h = s.get("hablante")
+            if h and len(muestras.get(h, "")) < 100:
+                muestras[h] = (muestras.get(h, "") + " " + s["texto"]).strip()
+        d = DialogoHablantes(lista, muestras, self)
+        r = d.exec()
+        if r == 2:
+            self._separar()
+        elif r == QDialog.Accepted:
+            for viejo, nuevo in d.cambios():
+                self.hist.renombrar_hablante(self.t["id"], viejo, nuevo)
+            self.t = self.hist.obtener(self.t["id"])
+            self._pintar_lista(conservar_fila=True)
+
+    def _separar(self):
+        if not hab.disponible():
+            QMessageBox.information(self, "Separar hablantes",
+                                    "Falta el componente de hablantes.\n\n"
+                                    "Cierra la app y ejecuta instalar_hablantes.bat en la carpeta del programa.")
+            return
+        if not Path(self.t["archivo"]).exists():
+            QMessageBox.information(self, "Separar hablantes",
+                                    "Para separar hablantes hace falta el audio original. Búscalo primero.")
+            return
+        opciones = [n for n, _ in NUM_HABLANTES]
+        valores = [v for _, v in NUM_HABLANTES]
+        actual = valores.index(self.cfg["num_hablantes"]) if self.cfg["num_hablantes"] in valores else 0
+        elegido, ok = QInputDialog.getItem(
+            self, "Separar hablantes",
+            "¿Cuántas personas hablan?\n(Se reemplazan los hablantes que haya; el texto no cambia.)",
+            opciones, actual, False)
+        if not ok:
+            return
+        n = dict(NUM_HABLANTES)[elegido]
+        self.ocupado = True
+        self.btn_hablantes.setEnabled(False)
+        self.mostrar_estado("Separando hablantes: en cola…")
+        self.pedir_hablantes.emit(self.t["id"], n)
 
     def _renombrar(self):
         nuevo, ok = QInputDialog.getText(self, "Renombrar", "Título:", text=self.t["titulo"])
@@ -467,7 +757,8 @@ class Visor(QWidget):
             self.cambio.emit()
 
     def _exportar(self):
-        DialogoExportar(self.t, self.cfg, self).exec()
+        DialogoExportar(self.t, self.cfg, self.hist, self).exec()
+        self.t = self.hist.obtener(self.t["id"])   # por si guardó ajustes de anonimización
 
     def _mostrar_audio(self):
         if Path(self.t["archivo"]).exists():
@@ -602,12 +893,13 @@ class PaginaHistorial(QWidget):
 #  Exportar
 # ════════════════════════════════════════════════════════════════════════
 class DialogoExportar(QDialog):
-    def __init__(self, t: dict, cfg: Config, padre=None):
+    def __init__(self, t: dict, cfg: Config, hist: Historial, padre=None):
         super().__init__(padre)
-        self.t, self.cfg = t, cfg
+        self.t, self.cfg, self.hist = t, cfg, hist
         self.setWindowTitle("Exportar")
         self.setMinimumWidth(460)
         lay = QVBoxLayout(self)
+        lay.setSizeConstraint(QVBoxLayout.SetMinimumSize)
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(10)
         tl = QLabel(f"Exportar «{t['titulo']}»")
@@ -628,6 +920,46 @@ class DialogoExportar(QDialog):
         nota.setObjectName("sub")
         nota.setWordWrap(True)
         lay.addWidget(nota)
+
+        # anonimizar (opcional)
+        lay.addSpacing(6)
+        try:
+            guardado = json.loads(t.get("anon") or "{}")
+        except ValueError:
+            guardado = {}
+        self.anon = QCheckBox("Anonimizar nombres")
+        self.anon.setChecked(bool(guardado.get("activo")))
+        lay.addWidget(self.anon)
+        al = lay   # los controles van directo en el diálogo (se muestran u ocultan juntos)
+        ayuda = QLabel("Un nombre por línea. Reemplazo propio: <i>Diana = la paciente</i>.<br>"
+                       "Los nombres compuestos se cambian también por partes.<br>"
+                       "El original del historial no se toca.")
+        ayuda.setObjectName("sub")
+        al.addWidget(ayuda)
+        self.nombres = QPlainTextEdit(guardado.get("nombres", ""))
+        self.nombres.setPlaceholderText("Juan Pérez\nDiana = la paciente")
+        self.nombres.setMinimumHeight(100)
+        self.nombres.setMaximumHeight(100)
+        al.addWidget(self.nombres)
+        fila_a = QHBoxLayout()
+        fila_a.setContentsMargins(0, 0, 0, 0)
+        sug = QPushButton("Sugerir nombres")
+        sug.setToolTip("Busca palabras con mayúscula que parecen nombres. Revisa la lista.")
+        sug.clicked.connect(self._sugerir)
+        fila_a.addWidget(sug)
+        self.modo = QComboBox()
+        for k, n in anon.MODOS.items():
+            self.modo.addItem(n, k)
+        self.modo.setCurrentIndex(max(0, self.modo.findData(guardado.get("modo", cfg["anon_modo"]))))
+        fila_a.addWidget(self.modo, 1)
+        caja_fila = QWidget()
+        caja_fila.setLayout(fila_a)
+        al.addWidget(caja_fila)
+        self._anon_w = [ayuda, self.nombres, caja_fila]
+        for wdg in self._anon_w:
+            wdg.setVisible(self.anon.isChecked())
+        self.anon.toggled.connect(lambda v: [wdg.setVisible(v) for wdg in self._anon_w])
+        self.anon.toggled.connect(lambda: QTimer.singleShot(0, self.adjustSize))
 
         lay.addSpacing(4)
         lay.addWidget(QLabel("Carpeta"))
@@ -657,14 +989,34 @@ class DialogoExportar(QDialog):
         if d:
             self.carpeta.setText(d)
 
+    def _sugerir(self):
+        ya = {n.lower() for n, _ in anon.leer_lista(self.nombres.toPlainText())}
+        nuevos = [n for n in anon.sugerir(self.t) if n.lower() not in ya]
+        if not nuevos:
+            QMessageBox.information(self, "Sugerir nombres", "No encontré más posibles nombres.")
+            return
+        texto = self.nombres.toPlainText().rstrip()
+        self.nombres.setPlainText((texto + "\n" if texto else "") + "\n".join(nuevos))
+
     def _exportar(self):
         formatos = [k for k, cb in self.checks.items() if cb.isChecked()]
         if not formatos:
             QMessageBox.information(self, "Exportar", "Elige al menos un formato.")
             return
         carpeta = Path(self.carpeta.text().strip() or self.cfg["carpeta_export"])
+        datos = self.t
+        if self.anon.isChecked():
+            if not anon.leer_lista(self.nombres.toPlainText()):
+                QMessageBox.information(self, "Anonimizar",
+                                        "Escribe al menos un nombre, o usa «Sugerir nombres».")
+                return
+            datos = anon.anonimizar(self.t, self.nombres.toPlainText(), self.modo.currentData())
+        self.hist.guardar_anon(self.t["id"], json.dumps(
+            {"activo": self.anon.isChecked(), "nombres": self.nombres.toPlainText(),
+             "modo": self.modo.currentData()}, ensure_ascii=False))
+        self.cfg.datos["anon_modo"] = self.modo.currentData()
         try:
-            hechos = exportar(self.t, formatos, carpeta, self.tiempos.isChecked())
+            hechos = exportar(datos, formatos, carpeta, self.tiempos.isChecked())
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "No se pudo exportar", str(e))
             return
@@ -680,6 +1032,7 @@ class DialogoExportar(QDialog):
 # ════════════════════════════════════════════════════════════════════════
 class PaginaAjustes(QWidget):
     tema_cambiado = Signal(str)
+    token_cambiado = Signal(str)
 
     def __init__(self, cfg: Config):
         super().__init__()
@@ -733,6 +1086,44 @@ class PaginaAjustes(QWidget):
         ch.addWidget(b)
         fila("Carpeta de exportación", carpeta)
 
+        # --- hablantes ----------------------------------------------------
+        lay.addSpacing(14)
+        sub = QLabel("Separar hablantes")
+        sub.setStyleSheet("font-weight: 600; font-size: 11pt;")
+        lay.addWidget(sub)
+        if hab.disponible():
+            estado = "Componente instalado."
+        else:
+            estado = ("Componente no instalado: cierra la app y ejecuta <b>instalar_hablantes.bat</b> "
+                      "en la carpeta del programa.")
+        pasos = QLabel(
+            f"{estado}<br>Para usarlo hace falta un token gratuito de Hugging Face (solo una vez):"
+            f"<ol style='margin-left:-20px'>"
+            f"<li>Crea una cuenta en <a href='https://huggingface.co/join'>huggingface.co</a>.</li>"
+            f"<li>Abre <a href='{hab.URL_MODELO}'>el modelo de hablantes</a> y acepta sus condiciones.</li>"
+            f"<li>Crea un token de tipo <i>Read</i> en <a href='{hab.URL_TOKEN}'>Settings → Access Tokens</a> "
+            f"y pégalo aquí.</li></ol>")
+        pasos.setTextFormat(Qt.RichText)
+        pasos.setOpenExternalLinks(True)
+        pasos.setWordWrap(True)
+        pasos.setObjectName("sub")
+        lay.addWidget(pasos)
+        tok = QWidget()
+        th = QHBoxLayout(tok)
+        th.setContentsMargins(0, 0, 0, 0)
+        self.token = QLineEdit(cfg["token_hf"])
+        self.token.setEchoMode(QLineEdit.Password)
+        self.token.setPlaceholderText("hf_…")
+        self.token.setMinimumWidth(320)
+        self.token.editingFinished.connect(self._token)
+        th.addWidget(self.token)
+        ver = QPushButton("Mostrar")
+        ver.setObjectName("plano")
+        ver.setCheckable(True)
+        ver.toggled.connect(lambda v: self.token.setEchoMode(QLineEdit.Normal if v else QLineEdit.Password))
+        th.addWidget(ver)
+        fila("Token de Hugging Face", tok)
+
         lay.addSpacing(10)
         self.dispositivo = QLabel("Dispositivo: se detecta al transcribir por primera vez")
         self.dispositivo.setObjectName("sub")
@@ -745,6 +1136,12 @@ class PaginaAjustes(QWidget):
         v.setObjectName("sub")
         lay.addWidget(v)
         lay.addStretch(1)
+
+    def _token(self):
+        v = self.token.text().strip()
+        if v != self.cfg["token_hf"]:
+            self.cfg["token_hf"] = v
+            self.token_cambiado.emit(v)
 
     def _tema(self):
         k = self.tema.currentData()
@@ -797,6 +1194,8 @@ class Ventana(QMainWindow):
         self.historial = PaginaHistorial(self.hist, self.cfg)
         self.ajustes = PaginaAjustes(self.cfg)
         self.ajustes.tema_cambiado.connect(self.aplicar_tema)
+        self.historial.visor.pedir_hablantes.connect(self.separar_hablantes)
+        self._de_visor: dict[int, int] = {}   # id de tarea → id de transcripción
 
         for i, (nombre, pagina) in enumerate((("Transcribir", self.cola),
                                                ("Historial", self.historial),
@@ -823,6 +1222,8 @@ class Ventana(QMainWindow):
         self.motor.terminado.connect(self._terminado)
         self.motor.fallo.connect(self._fallo)
         self.motor.dispositivo.connect(self._dispositivo)
+        self.motor.token_hf = self.cfg["token_hf"]
+        self.ajustes.token_cambiado.connect(lambda v: setattr(self.motor, "token_hf", v))
         self.motor.start()
         self.aplicar_tema(self.cfg["tema"])
 
@@ -833,6 +1234,8 @@ class Ventana(QMainWindow):
     def aplicar_tema(self, nombre: str):
         QApplication.instance().setStyleSheet(tema.hoja(nombre))
         self.setWindowIcon(icono(tema.color(nombre, "acento")))
+        if hasattr(self, "historial"):
+            self.historial.visor.refrescar_colores()
 
     # --- arrastrar y soltar (en cualquier parte de la ventana) ------------
     @staticmethod
@@ -859,10 +1262,23 @@ class Ventana(QMainWindow):
             self.encolar(rutas)
 
     # --- cola ---------------------------------------------------------------
+    def _falta_token(self) -> bool:
+        if self.cfg["token_hf"]:
+            return False
+        QMessageBox.information(
+            self, "Separar hablantes",
+            "Para separar hablantes falta el token de Hugging Face.\n\n"
+            "En Ajustes están los pasos (son gratis y solo se hacen una vez).")
+        self.ir(2)
+        self.ajustes.token.setFocus()
+        return True
+
     def encolar(self, rutas: list[str]):
-        modelo, idioma = self.cola.opciones()
+        op = self.cola.opciones()
+        if op["hablantes"] and self._falta_token():
+            return
         for r in rutas:
-            t = Tarea(ruta=r, modelo=modelo, idioma=idioma)
+            t = Tarea(ruta=r, **op)
             tarjeta = TarjetaTarea(t)
             tarjeta.cancelar.connect(self.motor.cancelar)
             tarjeta.abrir.connect(self.abrir_transcripcion)
@@ -870,11 +1286,36 @@ class Ventana(QMainWindow):
             self.motor.encolar(t)
         self.ir(0)
 
+    def separar_hablantes(self, trans_id: int, num):
+        visor = self.historial.visor
+        if self._falta_token():
+            visor.fin_hablantes(trans_id)
+            return
+        t = self.hist.obtener(trans_id)
+        tarea = Tarea(ruta=t["archivo"], tipo="hablantes", trans_id=trans_id,
+                      segmentos=t["segmentos"], num_hablantes=num, hablantes=True)
+        self._de_visor[tarea.id] = trans_id
+        self.motor.encolar(tarea)
+
     def _progreso(self, tid, frac, eta, texto):
+        if tid in self._de_visor:
+            v = self.historial.visor
+            if v.t and v.t["id"] == self._de_visor[tid]:
+                v.mostrar_estado(texto)
+            return
         if tid in self.cola.tarjetas:
             self.cola.tarjetas[tid].progreso(frac, eta, texto)
 
     def _terminado(self, tid, r):
+        if tid in self._de_visor:
+            trans_id = self._de_visor.pop(tid)
+            self.hist.reemplazar_segmentos(trans_id, r["segmentos"])
+            n = len({s["hablante"] for s in r["segmentos"] if s.get("hablante")})
+            self.historial.visor.fin_hablantes(
+                trans_id, f"Listo: {n} hablantes en {hms(r.get('segundos') or 0)} ({r.get('dispositivo')}). "
+                          "Usa «Hablantes…» para ponerles nombre.")
+            QApplication.alert(self)
+            return
         trans_id = self.hist.guardar(r)
         if tid in self.cola.tarjetas:
             self.cola.tarjetas[tid].listo(trans_id, r)
@@ -883,6 +1324,10 @@ class Ventana(QMainWindow):
         QApplication.alert(self)
 
     def _fallo(self, tid, msg):
+        if tid in self._de_visor:
+            self.historial.visor.fin_hablantes(self._de_visor.pop(tid),
+                                               f"No se pudieron separar los hablantes: {msg}", error=True)
+            return
         if tid in self.cola.tarjetas:
             self.cola.tarjetas[tid].fallida(msg)
         self.cola.actualizar_resumen()

@@ -33,6 +33,10 @@ DEFAULTS = {
     "formatos": ["txt", "docx"],
     "con_tiempos": True,
     "geometria": None,
+    "separar_hablantes": False,
+    "num_hablantes": 2,
+    "token_hf": "",
+    "anon_modo": "iniciales",
 }
 
 

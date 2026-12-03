@@ -86,9 +86,11 @@ def _parrafos(segs: list[dict], max_seg: int = 6) -> list[str]:
     parrafos, actual, hablante, fin_previo = [], [], None, 0.0
     for s in segs:
         h = s.get("hablante")
-        pausa = s["inicio"] - fin_previo >= 2.5
+        # con hablantes, un párrafo por turno de habla; sin hablantes, se corta en las pausas
+        pausa = h is None and s["inicio"] - fin_previo >= 2.5
         fin_previo = s["fin"]
-        if actual and (h != hablante or pausa or len(actual) >= max_seg):
+        limite = max_seg * 3 if h else max_seg
+        if actual and (h != hablante or pausa or len(actual) >= limite):
             parrafos.append(((hablante + ": ") if hablante else "") + " ".join(actual))
             actual = []
         hablante = h

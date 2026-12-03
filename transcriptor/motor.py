@@ -51,6 +51,11 @@ class Tarea:
     ruta: str
     modelo: str = "rapido"
     idioma: str = "es"
+    hablantes: bool = False
+    num_hablantes: int | None = None       # None = que pyannote lo decida
+    tipo: str = "transcribir"              # transcribir | hablantes (sobre una ya hecha)
+    trans_id: int | None = None
+    segmentos: list | None = None
     id: int = field(default_factory=lambda: next(_ids))
     cancelada: bool = False
 
@@ -80,6 +85,8 @@ class Motor(QThread):
         self._nombre = None
         self._dispositivo = None
         self._forzar_cpu = False
+        self.token_hf = ""
+        self._diarizador = None
 
     # --- API desde la interfaz ------------------------------------------
     def encolar(self, t: Tarea):
@@ -116,7 +123,10 @@ class Motor(QThread):
             try:
                 if t.cancelada:
                     raise Cancelada
-                self.terminado.emit(t.id, self._procesar(t))
+                if t.tipo == "hablantes":
+                    self.terminado.emit(t.id, self._solo_hablantes(t))
+                else:
+                    self.terminado.emit(t.id, self._procesar(t))
             except Cancelada:
                 self.fallo.emit(t.id, "Cancelada")
             except Exception as e:  # noqa: BLE001
@@ -171,7 +181,9 @@ class Motor(QThread):
         idioma = None if t.idioma == "auto" else t.idioma
         segs_iter, info = self._modelo.transcribe(
             t.ruta, language=idioma, beam_size=5, vad_filter=True,
+            word_timestamps=t.hablantes,   # hace falta para partir donde cambia el hablante
         )
+        escala = 0.85 if t.hablantes else 1.0
         dur = float(info.duration or 0)
         segs = []
         t0 = time.monotonic()
@@ -181,13 +193,31 @@ class Motor(QThread):
                 raise Cancelada
             texto = s.text.strip()
             if texto:
-                segs.append({"inicio": float(s.start), "fin": float(s.end), "texto": texto})
+                seg = {"inicio": float(s.start), "fin": float(s.end), "texto": texto}
+                if t.hablantes and s.words:
+                    seg["palabras"] = [(float(w.start), float(w.end), w.word) for w in s.words]
+                segs.append(seg)
             if dur > 0:
                 frac = min(max(s.end / dur, 0.0), 1.0)
                 trans = time.monotonic() - t0
                 eta = trans * (1 - frac) / frac if frac > 0.02 else -1
-                self.progreso.emit(t.id, frac, eta, "Transcribiendo…")
+                self.progreso.emit(t.id, frac * escala, eta, "Transcribiendo…")
+        aviso = None
+        if t.hablantes:
+            # Si la separación falla, no se pierde la transcripción: se guarda sin
+            # hablantes y se puede reintentar luego desde el historial.
+            from .hablantes import asignar_con_palabras
+            try:
+                turnos = self._turnos(t, t.ruta, base=0.85)
+                segs = asignar_con_palabras(segs, turnos)
+            except Cancelada:
+                raise
+            except Exception as e:  # noqa: BLE001
+                aviso = f"Transcrita, pero no se separaron los hablantes: {e}"
+                for sg in segs:
+                    sg.pop("palabras", None)
         return {
+            "aviso": aviso,
             "titulo": Path(t.ruta).stem,
             "archivo": str(Path(t.ruta).resolve()),
             "duracion": dur,
@@ -197,3 +227,31 @@ class Motor(QThread):
             "dispositivo": self._dispositivo,
             "segundos": time.monotonic() - t0,
         }
+
+    # --- hablantes ----------------------------------------------------------
+    def _turnos(self, t: Tarea, ruta: str, base: float):
+        from .hablantes import Diarizador
+
+        if t.cancelada:
+            raise Cancelada
+        if not self.token_hf:
+            raise RuntimeError("Falta el token de Hugging Face (Ajustes) para separar hablantes")
+        if self._diarizador is None:
+            self._diarizador = Diarizador()
+        self.progreso.emit(t.id, base, -1,
+                           "Separando hablantes: cargando modelo… (la primera vez se descarga)")
+        self._diarizador.cargar(self.token_hf)
+        return self._diarizador.turnos(
+            ruta, t.num_hablantes,
+            progreso=lambda txt: self.progreso.emit(t.id, base, -1, f"Separando hablantes: {txt}…"))
+
+    def _solo_hablantes(self, t: Tarea) -> dict:
+        """Separa hablantes en una transcripción que ya existe (sin volver a transcribir)."""
+        from .hablantes import asignar_por_fragmento
+
+        t0 = time.monotonic()
+        turnos = self._turnos(t, t.ruta, base=-1)
+        return {"trans_id": t.trans_id,
+                "segmentos": asignar_por_fragmento(t.segmentos, turnos),
+                "segundos": time.monotonic() - t0,
+                "dispositivo": self._diarizador.dispositivo}

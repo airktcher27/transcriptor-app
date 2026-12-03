@@ -69,6 +69,10 @@ class Historial:
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA foreign_keys = ON")
         self.con.executescript(ESQUEMA)
+        cols = {r["name"] for r in self.con.execute("PRAGMA table_info(transcripciones)")}
+        if "anon" not in cols:   # v0.2: ajustes de anonimización por transcripción
+            self.con.execute("ALTER TABLE transcripciones ADD COLUMN anon TEXT")
+            self.con.commit()
 
     # --- escritura -------------------------------------------------------
     def guardar(self, r: dict) -> int:
@@ -98,6 +102,38 @@ class Historial:
     def editar_segmento(self, tid: int, idx: int, texto: str):
         with self.con:
             self.con.execute("UPDATE segmentos SET texto=? WHERE trans_id=? AND idx=?", (texto, tid, idx))
+
+    # --- hablantes -------------------------------------------------------
+    def renombrar_hablante(self, tid: int, viejo: str, nuevo: str):
+        with self.con:
+            self.con.execute("UPDATE segmentos SET hablante=? WHERE trans_id=? AND hablante=?",
+                             (nuevo, tid, viejo))
+
+    def asignar_hablante(self, tid: int, idx: int, hablante: str | None):
+        with self.con:
+            self.con.execute("UPDATE segmentos SET hablante=? WHERE trans_id=? AND idx=?",
+                             (hablante, tid, idx))
+
+    def reemplazar_segmentos(self, tid: int, segmentos: list[dict]):
+        """Sustituye todos los fragmentos (p. ej. tras separar hablantes)."""
+        with self.con:
+            self.con.execute("DELETE FROM segmentos WHERE trans_id=?", (tid,))
+            self.con.executemany(
+                "INSERT INTO segmentos(trans_id, idx, inicio, fin, texto, hablante) VALUES (?,?,?,?,?,?)",
+                [(tid, i, s["inicio"], s["fin"], s["texto"], s.get("hablante"))
+                 for i, s in enumerate(segmentos)])
+
+    def hablantes(self, tid: int) -> list[tuple[str, int]]:
+        """Hablantes en orden de aparición, con cuántos fragmentos tiene cada uno."""
+        filas = self.con.execute(
+            "SELECT hablante, COUNT(*) n, MIN(idx) primero FROM segmentos "
+            "WHERE trans_id=? AND hablante IS NOT NULL GROUP BY hablante ORDER BY primero",
+            (tid,)).fetchall()
+        return [(f["hablante"], f["n"]) for f in filas]
+
+    def guardar_anon(self, tid: int, datos: str):
+        with self.con:
+            self.con.execute("UPDATE transcripciones SET anon=? WHERE id=?", (datos, tid))
 
     def eliminar(self, tid: int):
         with self.con:

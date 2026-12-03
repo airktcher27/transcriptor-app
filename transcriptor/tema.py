@@ -85,6 +85,11 @@ QSlider::handle:horizontal {{ background: {acento}; width: 14px; height: 14px; m
     border-radius: 7px; }}
 
 QCheckBox {{ background: transparent; spacing: 8px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {borde}; border-radius: 4px;
+    background: {superficie}; }}
+QCheckBox::indicator:hover {{ border-color: {acento}; }}
+QCheckBox::indicator:checked {{ background: {acento}; border-color: {acento}; }}
+QCheckBox::indicator:disabled {{ background: {superficie2}; }}
 QSplitter::handle {{ background: {borde}; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: {borde}; border-radius: 4px; min-height: 30px; }}
