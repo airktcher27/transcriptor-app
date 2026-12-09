@@ -7,9 +7,14 @@ echo "=== Transcriptor: instalación (Linux) ==="
 
 # Python 3.11–3.13: Arch/CachyOS ya trae uno más nuevo para el que aún no hay
 # PySide6 ni CTranslate2, así que con uv se usa un Python 3.12 propio del programa.
+UV="$(command -v uv 2>/dev/null || true)"
+for c in "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
+    if [ -z "$UV" ] && [ -x "$c" ]; then UV="$c"; fi
+done
+
 if [ ! -x .venv/bin/python ]; then
-    if command -v uv >/dev/null 2>&1; then
-        uv venv --seed --python 3.12 .venv
+    if [ -n "$UV" ]; then
+        "$UV" venv --seed --python 3.12 .venv
     else
         PY=""
         for p in python3.13 python3.12 python3.11; do
@@ -17,7 +22,9 @@ if [ ! -x .venv/bin/python ]; then
         done
         if [ -z "$PY" ]; then
             echo "Hace falta Python 3.11–3.13. Lo más fácil: instala uv y vuelve a ejecutar este script:"
-            echo "    sudo pacman -S uv"
+            echo "    sudo pacman -Syu uv"
+            echo "o, si pacman falla, con el instalador oficial de uv (queda en ~/.local/bin):"
+            echo "    curl -LsSf https://astral.sh/uv/install.sh | sh"
             exit 1
         fi
         "$PY" -m venv .venv
