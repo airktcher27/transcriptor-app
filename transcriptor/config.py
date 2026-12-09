@@ -1,6 +1,7 @@
 """Ajustes del usuario y carpetas de datos.
 
-Las transcripciones se guardan SOLO en este PC (%LOCALAPPDATA%\\Transcriptor),
+Las transcripciones se guardan SOLO en este PC (%LOCALAPPDATA%\\Transcriptor en Windows,
+~/.local/share/Transcriptor en Linux),
 fuera de Lecturas y de Syncthing: pueden contener entrevistas con datos sensibles.
 """
 import json
@@ -11,7 +12,8 @@ from . import APP
 
 
 def carpeta_datos() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
+    base = (os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
+            or str(Path.home() / ".local" / "share"))
     p = Path(base) / APP
     p.mkdir(parents=True, exist_ok=True)
     return p
@@ -19,6 +21,15 @@ def carpeta_datos() -> Path:
 
 def _documentos() -> Path:
     home = Path.home()
+    if os.name != "nt":   # en Linux la carpeta de documentos puede tener otro nombre (xdg-user-dirs)
+        try:
+            import subprocess
+            r = subprocess.run(["xdg-user-dir", "DOCUMENTS"], capture_output=True, text=True, timeout=3)
+            d = Path(r.stdout.strip())
+            if r.returncode == 0 and d.is_dir() and d != home:
+                return d
+        except (OSError, subprocess.SubprocessError):
+            pass
     for nombre in ("Documents", "Documentos"):
         if (home / nombre).is_dir():
             return home / nombre

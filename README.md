@@ -1,6 +1,7 @@
 # Transcriptor
 
-Transcribe clases y entrevistas con Whisper (faster-whisper) en la GPU, en local.
+Transcribe clases y entrevistas con Whisper (faster-whisper), en local: en la GPU si hay una NVIDIA y si no en la CPU.
+Funciona en Windows y en Linux (CachyOS / Arch).
 
 **Fase 1:** cola con arrastrar y soltar, progreso y tiempo restante · modelos Rápido
 (large-v3-turbo) y Preciso (large-v3) · exportar a TXT, Markdown, SRT, VTT y Word · historial
@@ -10,6 +11,10 @@ con doble clic · temas Claro, Oscuro y Negro.
 **v0.2.0 (Fase 2):** separar hablantes con pyannote (al transcribir o después, desde el
 historial) · renombrarlos (Entrevistador / Paciente) y corregir a quién pertenece cada fragmento con
 clic derecho · anonimizar nombres al exportar (iniciales o seudónimos, con sugerencias).
+
+**v0.5.0:** funciona también en **Linux** (`instalar.sh`, lanzador en el menú de aplicaciones). En equipos
+**sin GPU** usa la CPU con modelos pensados para ella: *Rápido* = `small` y *Preciso* = `large-v3-turbo`, y no
+instala CUDA; el componente de hablantes instala PyTorch solo para CPU (~200 MB).
 
 **v0.4.0:** dos estilos nuevos en Ajustes → Estilo: **Gatitos** (azul tinta, durazno y blanco, letras Fredoka y Nunito) y
 **Tinta** (blanco y negro con contornos gruesos, letras Montserrat y Nunito). Los dos tienen barra lateral oscura, una franja de
@@ -31,7 +36,29 @@ cada uno en modo Claro, Oscuro o Negro, con sus fuentes incluidas en `transcript
 Requiere Python 3.11–3.13 y un controlador de NVIDIA reciente (CUDA 12). Si la GPU no
 responde, la app sigue en CPU y lo indica abajo a la izquierda.
 
+## Instalar (Linux: CachyOS / Arch)
+
+1. Instala `uv` (crea un Python 3.12 solo para el programa, porque el de CachyOS es demasiado nuevo
+   para PySide6 y CTranslate2) y git si no lo tienes:
+   ```bash
+   sudo pacman -S --needed uv git
+   ```
+2. Clona el repo fuera de `Lecturas` y ejecuta el instalador:
+   ```bash
+   git clone https://github.com/airktcher27/transcriptor-app ~/Apps/Transcriptor
+   cd ~/Apps/Transcriptor && ./instalar.sh
+   ```
+   Deja «Transcriptor» en el menú de aplicaciones. Si el equipo tiene GPU NVIDIA (con `nvidia-smi`
+   funcionando) instala además las librerías de CUDA; si no, todo va en CPU.
+3. Para separar hablantes: `./instalar_hablantes.sh` y el token de Hugging Face en Ajustes.
+4. Para actualizar: `git pull` en la carpeta (y `./instalar.sh` si cambió `requirements.txt`).
+
+**Sin GPU, tiempos orientativos:** *Rápido* (`small`) tarda una fracción de lo que dura el audio en
+un procesador moderno; *Preciso* (`large-v3-turbo`) puede tardar lo mismo que el audio o más en un
+equipo modesto, así que conviene para grabaciones cortas o dejarlo corriendo. La separación de
+hablantes en CPU también es lenta en audios largos.
+
 ## Privacidad
 
-El historial vive solo en `%LOCALAPPDATA%\Transcriptor` (no se sincroniza). El audio no se copia:
+El historial vive solo en `%LOCALAPPDATA%\Transcriptor` (Windows) o `~/.local/share/Transcriptor` (Linux), y no se sincroniza. El audio no se copia:
 se guarda su ruta. Si grabas a alguien, pide permiso antes.

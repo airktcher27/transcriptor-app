@@ -7,7 +7,6 @@ import gc
 import itertools
 import os
 import queue
-import sys
 import threading
 import time
 import traceback
@@ -16,10 +15,37 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-MODELOS = {
-    "rapido": ("large-v3-turbo", "Rápido"),
-    "preciso": ("large-v3", "Preciso"),
-}
+from .cuda import registrar_dlls_windows
+
+
+
+def _hay_gpu() -> bool:
+    """¿Hay una GPU NVIDIA usable? (sin GPU no se intenta CUDA y se usan modelos para CPU).
+    En Windows se mantiene lo de siempre: se intenta la GPU y, si falla, se sigue en CPU."""
+    if os.name == "nt":
+        return True
+    try:
+        import ctranslate2
+        return ctranslate2.get_cuda_device_count() > 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+HAY_GPU = _hay_gpu()
+
+# clave: (modelo de Whisper, nombre, descripción). Sin GPU se usan modelos más livianos,
+# porque en CPU large-v3 tarda varias veces lo que dura el audio.
+if HAY_GPU:
+    MODELOS = {
+        "rapido": ("large-v3-turbo", "Rápido", "large-v3-turbo · rápido y muy bueno con audio limpio"),
+        "preciso": ("large-v3", "Preciso", "large-v3 · más lento; mejor con ruido, acentos o jerga"),
+    }
+else:
+    MODELOS = {
+        "rapido": ("small", "Rápido", "small · pensado para CPU: rápido, bien con audio limpio"),
+        "preciso": ("large-v3-turbo", "Preciso",
+                    "large-v3-turbo · mucho mejor, pero en CPU puede tardar lo mismo o más que el audio"),
+    }
 IDIOMAS = {"es": "Español", "en": "Inglés", "pt": "Portugués", "auto": "Detectar"}
 EXTENSIONES = {".mp3", ".m4a", ".wav", ".mp4", ".ogg", ".opus", ".flac",
                ".aac", ".wma", ".webm", ".mkv", ".mov"}
@@ -27,24 +53,6 @@ EXTENSIONES = {".mp3", ".m4a", ".wav", ".mp4", ".ogg", ".opus", ".flac",
 _ids = itertools.count(1)
 
 
-def registrar_dlls_cuda():
-    """En Windows, las DLL de cuBLAS/cuDNN instaladas por pip (paquetes nvidia-*)
-    no están en el PATH: hay que registrarlas antes de cargar el modelo."""
-    if os.name != "nt":
-        return
-    bases = {Path(sys.prefix) / "Lib" / "site-packages"}
-    try:
-        import site
-        bases.update(Path(p) for p in site.getsitepackages())
-    except Exception:
-        pass
-    for base in bases:
-        for b in (base / "nvidia").glob("*/bin"):
-            try:
-                os.add_dll_directory(str(b))
-            except OSError:
-                pass
-            os.environ["PATH"] = str(b) + os.pathsep + os.environ.get("PATH", "")
 
 
 @dataclass
@@ -85,7 +93,7 @@ class Motor(QThread):
         self._modelo = None
         self._nombre = None
         self._dispositivo = None
-        self._forzar_cpu = False
+        self._forzar_cpu = not HAY_GPU
         self.token_hf = ""
         self._diarizador = None
 
@@ -112,7 +120,7 @@ class Motor(QThread):
 
     # --- hilo -------------------------------------------------------------
     def run(self):
-        registrar_dlls_cuda()
+        registrar_dlls_windows()
         while True:
             tid = self._cola.get()
             if tid is None:
@@ -154,15 +162,16 @@ class Motor(QThread):
                     raise
                 self._forzar_cpu = True
         if self._modelo is None:
-            self._modelo = WhisperModel(nombre, device="cpu", compute_type="int8")
-            self._dispositivo = "CPU (sin GPU: más lento)"
+            self._modelo = WhisperModel(nombre, device="cpu", compute_type="int8",
+                                        cpu_threads=os.cpu_count() or 4)
+            self._dispositivo = "CPU (la GPU falló: más lento)" if HAY_GPU else "CPU · modelos livianos"
         self._nombre = nombre
         self.dispositivo.emit(self._dispositivo)
 
     def _procesar(self, t: Tarea) -> dict:
         nombre_modelo = MODELOS[t.modelo][1]
         self.progreso.emit(t.id, -1, -1,
-                           f"Cargando modelo {nombre_modelo}… (la primera vez se descarga, ~1,5–3 GB)")
+                           f"Cargando modelo {nombre_modelo}… (la primera vez se descarga)")
         self._cargar(t.modelo)
         try:
             return self._transcribir(t)
@@ -182,7 +191,9 @@ class Motor(QThread):
         self.progreso.emit(t.id, -1, -1, "Leyendo audio…")
         idioma = None if t.idioma == "auto" else t.idioma
         segs_iter, info = self._modelo.transcribe(
-            t.ruta, language=idioma, beam_size=5, vad_filter=True,
+            # en CPU, el modo Rápido usa búsqueda voraz (beam 1): bastante más veloz
+            t.ruta, language=idioma, beam_size=1 if (self._forzar_cpu and t.modelo == "rapido") else 5,
+            vad_filter=True,
             word_timestamps=t.hablantes,   # hace falta para partir donde cambia el hablante
         )
         escala = 0.85 if t.hablantes else 1.0

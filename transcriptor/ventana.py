@@ -31,14 +31,17 @@ from .motor import EXTENSIONES, IDIOMAS, MODELOS, Motor, Tarea
 COLORES_HABLANTES = ["#8b6dff", "#20a594", "#e07b2e", "#d4498c", "#3d8ee0", "#8fae2c"]
 NUM_HABLANTES = [("Automático", None), ("2", 2), ("3", 3), ("4", 4), ("5", 5)]
 
+SCRIPT_HABLANTES = "instalar_hablantes.bat" if os.name == "nt" else "instalar_hablantes.sh"
+
 FILTRO_ARCHIVOS = "Audio y video (" + " ".join(f"*{e}" for e in sorted(EXTENSIONES)) + ")"
 
 
-def icono(acento: str = "#8b6dff") -> QIcon:
-    px = QPixmap(64, 64)
+def icono(acento: str = "#8b6dff", tam: int = 64) -> QIcon:
+    px = QPixmap(tam, tam)
     px.fill(Qt.transparent)
     p = QPainter(px)
     p.setRenderHint(QPainter.Antialiasing)
+    p.scale(tam / 64, tam / 64)
     p.setBrush(QColor(acento))
     p.setPen(Qt.NoPen)
     p.drawRoundedRect(0, 0, 64, 64, 16, 16)
@@ -209,10 +212,9 @@ class PaginaCola(QWidget):
         opciones = QHBoxLayout()
         opciones.addWidget(QLabel("Modelo"))
         self.modelo = QComboBox()
-        for k, (_, nombre) in MODELOS.items():
+        for i, (k, (_, nombre, desc)) in enumerate(MODELOS.items()):
             self.modelo.addItem(nombre, k)
-        self.modelo.setItemData(0, "large-v3-turbo · rápido y muy bueno con audio limpio", Qt.ToolTipRole)
-        self.modelo.setItemData(1, "large-v3 · más lento; mejor con ruido, acentos o jerga", Qt.ToolTipRole)
+            self.modelo.setItemData(i, desc, Qt.ToolTipRole)
         self.modelo.setCurrentIndex(max(0, self.modelo.findData(cfg["modelo"])))
         opciones.addWidget(self.modelo)
         opciones.addSpacing(16)
@@ -234,7 +236,7 @@ class PaginaCola(QWidget):
             self.hablantes.setToolTip("Para entrevistas: marca quién dice cada cosa")
         else:
             self.hablantes.setEnabled(False)
-            self.hablantes.setToolTip("Falta el componente: ejecuta instalar_hablantes.bat")
+            self.hablantes.setToolTip(f"Falta el componente: ejecuta {SCRIPT_HABLANTES}")
         self.num.setEnabled(self.hablantes.isChecked())
         self.hablantes.toggled.connect(self.num.setEnabled)
         self.hablantes.toggled.connect(lambda v: cfg.__setitem__("separar_hablantes", v))
@@ -565,7 +567,7 @@ class Visor(QWidget):
         self.colores = {h: COLORES_HABLANTES[i % len(COLORES_HABLANTES)]
                         for i, (h, _) in enumerate(lista)}
         partes = [_fecha(t["creada"]), f"duración {hms(t['duracion'] or 0)}",
-                  MODELOS.get(t["modelo"], ("", t["modelo"]))[1], t.get("idioma") or "",
+                  MODELOS.get(t["modelo"], ("", t["modelo"], ""))[1], t.get("idioma") or "",
                   f"{len(t['segmentos'])} fragmentos"]
         meta = html.escape("  ·  ".join(p for p in partes if p))
         if lista:
@@ -726,7 +728,7 @@ class Visor(QWidget):
         if not hab.disponible():
             QMessageBox.information(self, "Separar hablantes",
                                     "Falta el componente de hablantes.\n\n"
-                                    "Cierra la app y ejecuta instalar_hablantes.bat en la carpeta del programa.")
+                                    f"Cierra la app y ejecuta {SCRIPT_HABLANTES} en la carpeta del programa.")
             return
         if not Path(self.t["archivo"]).exists():
             QMessageBox.information(self, "Separar hablantes",
@@ -1068,8 +1070,9 @@ class PaginaAjustes(QWidget):
         fila("Modo", self.tema)
 
         self.modelo = QComboBox()
-        for k, (_, n) in MODELOS.items():
+        for i, (k, (_, n, desc)) in enumerate(MODELOS.items()):
             self.modelo.addItem(n, k)
+            self.modelo.setItemData(i, desc, Qt.ToolTipRole)
         self.modelo.setCurrentIndex(max(0, self.modelo.findData(cfg["modelo"])))
         self.modelo.currentIndexChanged.connect(lambda: cfg.__setitem__("modelo", self.modelo.currentData()))
         fila("Modelo por defecto", self.modelo)
@@ -1101,7 +1104,7 @@ class PaginaAjustes(QWidget):
         if hab.disponible():
             estado = "Componente instalado."
         else:
-            estado = ("Componente no instalado: cierra la app y ejecuta <b>instalar_hablantes.bat</b> "
+            estado = (f"Componente no instalado: cierra la app y ejecuta <b>{SCRIPT_HABLANTES}</b> "
                       "en la carpeta del programa.")
         pasos = QLabel(
             f"{estado}<br>Para usarlo hace falta un token gratuito de Hugging Face (solo una vez):"
@@ -1410,6 +1413,8 @@ def main():
             pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP)
+    if sys.platform.startswith("linux"):
+        app.setDesktopFileName("transcriptor")   # enlaza la ventana con su lanzador (icono en Wayland)
     tema.cargar_fuentes()
     w = Ventana()
     w.show()
