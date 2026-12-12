@@ -12,6 +12,9 @@ con doble clic · temas Claro, Oscuro y Negro.
 historial) · renombrarlos (Entrevistador / Paciente) y corregir a quién pertenece cada fragmento con
 clic derecho · anonimizar nombres al exportar (iniciales o seudónimos, con sugerencias).
 
+**v0.6.0:** se abre una sola ventana: si ya está abierto, volver a abrirlo la trae al frente. Eco (el buscador
+por significado) puede abrir una clase justo en el minuto: `app.py --abrir ID --fragmento N`.
+
 **v0.5.0:** funciona también en **Linux** (`instalar.sh`, lanzador en el menú de aplicaciones). En equipos
 **sin GPU** usa la CPU con modelos pensados para ella: *Rápido* = `small` y *Preciso* = `large-v3-turbo`, y no
 instala CUDA; el componente de hablantes instala PyTorch solo para CPU (~200 MB).

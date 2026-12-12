@@ -532,7 +532,7 @@ class Visor(QWidget):
         self.cuerpo.setVisible(False)
 
     # --- carga ------------------------------------------------------------
-    def abrir(self, tid: int, idx: int | None = None):
+    def abrir(self, tid: int, idx: int | None = None, reproducir: bool = True):
         t = self.hist.obtener(tid)
         if not t:
             return
@@ -558,7 +558,7 @@ class Visor(QWidget):
                     "No encuentro el audio original (¿lo moviste?). "
                     "<a href='#'>Buscarlo</a> para poder reproducir.")
         if idx is not None:
-            self.ir_a(idx, reproducir=True)
+            self.ir_a(idx, reproducir=reproducir)
 
     def _pintar_lista(self, conservar_fila: bool = False):
         t = self.t
@@ -885,10 +885,10 @@ class PaginaHistorial(QWidget):
         tid, idx = it.data(Qt.UserRole)
         self.visor.abrir(tid, idx)
 
-    def abrir(self, tid: int):
+    def abrir(self, tid: int, idx: int | None = None, reproducir: bool = True):
         self.buscar.clear()
         self.refrescar()
-        self.visor.abrir(tid)
+        self.visor.abrir(tid, idx, reproducir)
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -1366,9 +1366,22 @@ class Ventana(QMainWindow):
         self.lbl_disp.setText(f"Usando {d}")
         self.ajustes.dispositivo.setText(f"Dispositivo: {d}")
 
-    def abrir_transcripcion(self, trans_id: int):
+    def abrir_transcripcion(self, trans_id: int, idx: int | None = None, reproducir: bool = True):
         self.ir(1)
-        self.historial.abrir(trans_id)
+        self.historial.abrir(trans_id, idx, reproducir)
+
+    def traer_al_frente(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def pedido(self, args: list[str]):
+        """Lo que pide otra instancia o la línea de órdenes: --abrir ID [--fragmento N] (lo usa Eco)."""
+        self.traer_al_frente()
+        tid, idx = _leer_abrir(args)
+        if tid is not None:
+            # sin reproducir: queda en el minuto y le das play cuando quieras
+            self.abrir_transcripcion(tid, idx, reproducir=False)
 
     def closeEvent(self, e):
         if self.motor.pendientes():
@@ -1403,6 +1416,24 @@ def _registro():
     sys.stderr = sys.stderr or f
 
 
+def _leer_abrir(args: list[str]) -> tuple[int | None, int | None]:
+    def valor(nombre):
+        if nombre in args:
+            i = args.index(nombre)
+            if i + 1 < len(args):
+                try:
+                    return int(args[i + 1])
+                except ValueError:
+                    return None
+        return None
+    return valor("--abrir"), valor("--fragmento")
+
+
+def _nombre_instancia() -> str:
+    usuario = os.environ.get("USERNAME") or os.environ.get("USER") or "yo"
+    return "mateo-transcriptor-" + "".join(c for c in usuario if c.isalnum())
+
+
 def main():
     _registro()
     if os.name == "nt":
@@ -1415,9 +1446,41 @@ def main():
     app.setApplicationName(APP)
     if sys.platform.startswith("linux"):
         app.setDesktopFileName("transcriptor")   # enlaza la ventana con su lanzador (icono en Wayland)
+    # Una sola ventana: si ya está abierta, se le pasa el pedido (p. ej. abrir una clase desde Eco)
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    args = sys.argv[1:]
+    nombre = _nombre_instancia()
+    sock = QLocalSocket()
+    sock.connectToServer(nombre)
+    if sock.waitForConnected(300):
+        sock.write(json.dumps(args).encode("utf-8"))
+        sock.flush()
+        sock.waitForBytesWritten(500)
+        sock.disconnectFromServer()
+        return
+    QLocalServer.removeServer(nombre)
+    servidor = QLocalServer()
+    servidor.listen(nombre)
+
     tema.cargar_fuentes()
     w = Ventana()
     w.show()
+
+    def llega():
+        c = servidor.nextPendingConnection()
+        if not c:
+            return
+
+        def leer():
+            try:
+                w.pedido(json.loads(bytes(c.readAll()).decode("utf-8") or "[]"))
+            except ValueError:
+                w.traer_al_frente()
+            c.disconnectFromServer()
+        c.readyRead.connect(leer)
+    servidor.newConnection.connect(llega)
+    if _leer_abrir(args)[0] is not None:
+        QTimer.singleShot(200, lambda: w.pedido(args))
     codigo = app.exec()
     # Todo ya está guardado (SQLite confirma cada cambio). Salida directa para no
     # esperar a un modelo que siga cargando o decodificando un audio largo.
