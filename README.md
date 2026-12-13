@@ -12,6 +12,14 @@ con doble clic · temas Claro, Oscuro y Negro.
 historial) · renombrarlos (Entrevistador / Paciente) y corregir a quién pertenece cada fragmento con
 clic derecho · anonimizar nombres al exportar (iniciales o seudónimos, con sugerencias).
 
+**v0.7.0:** estilo **Sobrio** (el de todas tus apps): en Ajustes → Estilo elige *Sobrio* y luego su
+**Tono** (12: Azul, Lila, Dorado, Grafito…), en Claro, Oscuro o Negro, con barra lateral oscura y la letra Plus
+Jakarta Sans incluida. Nuevo ajuste **Movimiento** (*Según el sistema*, *Completo*, *Suave* o *Apagado*): fundidos
+cortos (máx. 200 ms) al cambiar de página, al abrir una transcripción, al llegar una tarea a la cola, en los
+diálogos y al cambiar de estilo; en *Completo* la página que llega además sube un poco y la barra de progreso
+avanza suave. *Suave* deja solo fundidos y *Apagado* no anima nada. La transcripción no cambia.
+La paleta viene de `diseno-apps` (`transcriptor/sobrio_qt.py`, copia sin cambios).
+
 **v0.6.0:** se abre una sola ventana: si ya está abierto, volver a abrirlo la trae al frente. Eco (el buscador
 por significado) puede abrir una clase justo en el minuto: `app.py --abrir ID --fragmento N`.
 

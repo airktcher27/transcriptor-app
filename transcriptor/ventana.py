@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem, QAbstractItemView,
 )
 
-from . import APP, __version__, tema
+from . import APP, __version__, movimiento, tema
 from .config import Config, carpeta_datos
 from .db import Historial
 from . import anonimizar as anon
@@ -49,6 +49,19 @@ def icono(acento: str = "#8b6dff", tam: int = 64) -> QIcon:
     for i, h in enumerate((14, 26, 38, 22, 30, 12)):
         x = 9 + i * 8
         p.drawRoundedRect(x, 32 - h // 2, 5, h, 2.5, 2.5)
+    p.end()
+    return QIcon(px)
+
+
+def _muestra(color: str, tam: int = 14) -> QIcon:
+    """Círculo de color para la lista de tonos."""
+    px = QPixmap(tam * 2, tam * 2)
+    px.fill(Qt.transparent)
+    p = QPainter(px)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    p.drawEllipse(2, 2, tam * 2 - 4, tam * 2 - 4)
     p.end()
     return QIcon(px)
 
@@ -131,10 +144,11 @@ class TarjetaTarea(QFrame):
 
     def progreso(self, frac: float, eta: float, texto: str):
         if frac < 0:
+            movimiento.parar_valor(self.barra)
             self.barra.setRange(0, 0)   # animación indeterminada
         else:
             self.barra.setRange(0, 1000)
-            self.barra.setValue(int(frac * 1000))
+            movimiento.valor(self.barra, int(frac * 1000))
         partes = [texto]
         if frac >= 0:
             partes.append(f"{frac * 100:.0f} %")
@@ -150,6 +164,7 @@ class TarjetaTarea(QFrame):
     def listo(self, trans_id: int, r: dict):
         self.terminada = True
         self.trans_id = trans_id
+        movimiento.parar_valor(self.barra)
         self.barra.setRange(0, 1000)
         self.barra.setValue(1000)
         dur = hms(r.get("duracion") or 0)
@@ -167,6 +182,7 @@ class TarjetaTarea(QFrame):
 
     def fallida(self, msg: str):
         self.terminada = True
+        movimiento.parar_valor(self.barra)
         self.barra.setRange(0, 1000)
         self.barra.setValue(0)
         self.estado.setText(msg)
@@ -284,6 +300,7 @@ class PaginaCola(QWidget):
     def agregar(self, tarjeta: TarjetaTarea):
         self.tarjetas[tarjeta.tarea.id] = tarjeta
         self.lista.insertWidget(self.lista.count() - 1, tarjeta)
+        movimiento.entrar(tarjeta)
         self.actualizar_resumen()
 
     def limpiar(self):
@@ -542,6 +559,8 @@ class Visor(QWidget):
         self.cuerpo.setVisible(True)
         self.titulo.setText(t["titulo"])
         self._pintar_lista()
+        if not mismo:
+            movimiento.entrar(self.cuerpo)
 
         if not mismo:
             self.estado.setVisible(False)
@@ -1035,6 +1054,7 @@ class DialogoExportar(QDialog):
 class PaginaAjustes(QWidget):
     tema_cambiado = Signal(str)
     token_cambiado = Signal(str)
+    movimiento_cambiado = Signal(str)
 
     def __init__(self, cfg: Config):
         super().__init__()
@@ -1054,6 +1074,7 @@ class PaginaAjustes(QWidget):
             h.addWidget(widget)
             h.addStretch(1)
             lay.addLayout(h)
+            return l
 
         self.estilo = QComboBox()
         for k, n in tema.ESTILOS.items():
@@ -1068,6 +1089,27 @@ class PaginaAjustes(QWidget):
         self.tema.setCurrentIndex(max(0, self.tema.findData(cfg["tema"])))
         self.tema.currentIndexChanged.connect(self._tema)
         fila("Modo", self.tema)
+
+        # Tono de Sobrio (solo se ve con ese estilo); la muestra es el color de acento del tono
+        self.tono = QComboBox()
+        for k, n in tema.TONOS.items():
+            self.tono.addItem(_muestra(tema.muestra_tono(k)), n, k)
+        self.tono.setCurrentIndex(max(0, self.tono.findData(cfg["tono"])))
+        self.tono.currentIndexChanged.connect(self._tema)
+        self.lbl_tono = fila("Tono", self.tono)
+        self._ver_tono()
+
+        self.movimiento = QComboBox()
+        for k, n in movimiento.NIVELES.items():
+            self.movimiento.addItem(n, k)
+        self.movimiento.setCurrentIndex(max(0, self.movimiento.findData(cfg["movimiento"])))
+        self.movimiento.currentIndexChanged.connect(self._movimiento)
+        fila("Movimiento", self.movimiento)
+        ayuda = QLabel("Fundidos cortos al cambiar de página, abrir diálogos y cambiar de estilo. "
+                       "Suave deja solo fundidos; Apagado quita todo el movimiento.")
+        ayuda.setObjectName("sub")
+        ayuda.setWordWrap(True)
+        lay.addWidget(ayuda)
 
         self.modelo = QComboBox()
         for i, (k, (_, n, desc)) in enumerate(MODELOS.items()):
@@ -1156,7 +1198,18 @@ class PaginaAjustes(QWidget):
     def _tema(self):
         self.cfg["estilo"] = self.estilo.currentData()
         self.cfg["tema"] = self.tema.currentData()
+        self.cfg["tono"] = self.tono.currentData()
+        self._ver_tono()
         self.tema_cambiado.emit(tema.nombre(self.cfg))
+
+    def _ver_tono(self):
+        sobrio = self.estilo.currentData() == "sobrio"
+        self.tono.setVisible(sobrio)
+        self.lbl_tono.setVisible(sobrio)
+
+    def _movimiento(self):
+        self.cfg["movimiento"] = self.movimiento.currentData()
+        self.movimiento_cambiado.emit(self.cfg["movimiento"])
 
     def _elegir(self):
         d = QFileDialog.getExistingDirectory(self, "Carpeta de exportación", self.carpeta.text())
@@ -1173,6 +1226,7 @@ class Ventana(QMainWindow):
         super().__init__()
         self.cfg = cfg or Config()
         self.hist = hist or Historial(carpeta_datos() / "historial.db")
+        movimiento.poner(self.cfg["movimiento"])
         self.setWindowTitle(APP)
         self.setAcceptDrops(True)
         self.resize(1120, 740)
@@ -1204,6 +1258,7 @@ class Ventana(QMainWindow):
         self.historial = PaginaHistorial(self.hist, self.cfg)
         self.ajustes = PaginaAjustes(self.cfg)
         self.ajustes.tema_cambiado.connect(self.aplicar_tema)
+        self.ajustes.movimiento_cambiado.connect(movimiento.poner)
         self.historial.visor.pedir_hablantes.connect(self.separar_hablantes)
         self._de_visor: dict[int, int] = {}   # id de tarea → id de transcripción
 
@@ -1255,17 +1310,22 @@ class Ventana(QMainWindow):
 
     def ir(self, i: int):
         self.grupo.button(i).setChecked(True)
+        antes = self.stack.currentIndex()
         self.stack.setCurrentIndex(i)
+        if antes != i:
+            movimiento.entrar(self.stack.currentWidget(), desplazar=True)
 
     def aplicar_tema(self, nombre: str):
-        QApplication.instance().setStyleSheet(tema.hoja(nombre))
-        gatos = tema.con_gatos(nombre)
-        self.gato.setVisible(gatos)
-        self.gotas.setVisible(gatos)
-        self.gotas.update()
-        self.setWindowIcon(icono(tema.color(nombre, "acento")))
-        if hasattr(self, "historial"):
-            self.historial.visor.refrescar_colores()
+        def aplicar():
+            QApplication.instance().setStyleSheet(tema.hoja(nombre))
+            gatos = tema.con_gatos(nombre)
+            self.gato.setVisible(gatos)
+            self.gotas.setVisible(gatos)
+            self.gotas.update()
+            self.setWindowIcon(icono(tema.color(nombre, "acento")))
+            if hasattr(self, "historial"):
+                self.historial.visor.refrescar_colores()
+        movimiento.fundir_cambio(self.centralWidget(), aplicar)
 
     # --- arrastrar y soltar (en cualquier parte de la ventana) ------------
     @staticmethod
@@ -1463,6 +1523,7 @@ def main():
     servidor.listen(nombre)
 
     tema.cargar_fuentes()
+    movimiento.instalar(app)
     w = Ventana()
     w.show()
 

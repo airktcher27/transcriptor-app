@@ -37,8 +37,10 @@ def _documentos() -> Path:
 
 
 DEFAULTS = {
-    "estilo": "sereno",        # sereno | daylight | panel (sistema de diseño de tus apps)
+    "estilo": "sereno",        # sereno | daylight | panel | gatitos | tinta | sobrio (sistema de diseño de tus apps)
     "tema": "oscuro",          # modo: claro | oscuro | negro
+    "tono": "azul",            # tono de Sobrio (azul, lila, dorado…; ver sobrio_qt.py)
+    "movimiento": "sistema",   # sistema | completo | suave | apagado
     "modelo": "rapido",        # rapido | preciso
     "idioma": "es",            # es | en | pt | auto
     "carpeta_export": str(_documentos() / "Transcripciones"),

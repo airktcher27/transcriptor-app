@@ -1,12 +1,20 @@
-"""Apariencia: los estilos del sistema de diseño de tus apps (Sereno, Daylight, Panel, Gatitos y Tinta), cada uno en
-modo Claro, Oscuro o Negro (OLED). Los colores son los mismos de temas.css en las apps web.
+"""Apariencia: los estilos del sistema de diseño de tus apps (Sereno, Daylight, Panel, Gatitos, Tinta y Sobrio), cada
+uno en modo Claro, Oscuro o Negro (OLED). Los colores son los mismos de temas.css en las apps web.
 
-Un "nombre" de apariencia es "estilo:modo" (p. ej. "sereno:oscuro"); `nombre(cfg)` lo arma desde los ajustes.
+Un "nombre" de apariencia es "estilo:modo" (p. ej. "sereno:oscuro"), y en Sobrio "sobrio:modo:tono"
+(p. ej. "sobrio:oscuro:lila"); `nombre(cfg)` lo arma desde los ajustes.
+Sobrio sale de diseno-apps (`sobrio_qt.py`, copia sin cambios: 12 tonos × Claro, Oscuro y Negro).
 Las fuentes van en transcriptor/fuentes/ (licencia OFL) y se cargan con `cargar_fuentes()`.
 """
 from pathlib import Path
 
-ESTILOS = {"sereno": "Sereno", "daylight": "Daylight", "panel": "Panel", "gatitos": "Gatitos", "tinta": "Tinta"}
+from . import sobrio_qt as _so
+
+ESTILOS = {"sereno": "Sereno", "daylight": "Daylight", "panel": "Panel", "gatitos": "Gatitos", "tinta": "Tinta",
+           "sobrio": "Sobrio"}
+# Tonos de Sobrio (en el orden de diseno-apps) y el de por defecto
+TONOS = {k: v["nombre"] for k, v in _so.TONOS.items()}
+TONO_POR_DEFECTO = _so.TONO_POR_DEFECTO
 # Estilos con contorno grueso, barra de gotas de tinta y un gato en la barra lateral
 CON_GATOS = ("gatitos", "tinta")
 NOMBRES = {"claro": "Claro", "oscuro": "Oscuro", "negro": "Negro (OLED)"}  # modos
@@ -64,7 +72,21 @@ FORMA = {
     "tinta": {"cuerpo": '"Nunito", "Segoe UI Variable", "Segoe UI", sans-serif',
               "titulos": '"Montserrat", "Segoe UI Variable", "Segoe UI", sans-serif', "peso_titulos": 800,
               "radio": 22, "radio_control": 18},
+    "sobrio": {"cuerpo": f'"{_so.FUENTE}", "Segoe UI Variable", "Segoe UI", sans-serif',
+               "titulos": f'"{_so.FUENTE}", "Segoe UI Variable", "Segoe UI", sans-serif', "peso_titulos": 700,
+               "radio": _so.RADIO_TARJETA, "radio_control": _so.RADIO_CONTROL},
 }
+
+
+def _paleta_sobrio(modo: str, tono: str) -> dict:
+    """Colores de Sobrio con los nombres de este programa (más barra, tarjetas y resaltado)."""
+    c = _so.paleta(tono, modo)
+    p = {"fondo": c["bg"], "superficie": c["surface"], "superficie2": c["surface_2"], "borde": c["line"],
+         "texto": c["ink"], "sec": c["muted"], "acento": c["accent"], "acento_txt": c["on_accent"],
+         "sel": c["accent_soft"], "ok": c["ok"], "error": c["alert"]}
+    p.update(barra=c["rail"], barra_txt=c["on_rail"], resalte=c["highlight"], tarjeta=c["tarjeta_1"],
+             tinta_tarjeta=c["tinta_tarjeta"], tinta_tarjeta_suave=c["tinta_tarjeta_suave"])
+    return p
 
 
 def _paleta(estilo: str, modo: str) -> dict:
@@ -76,21 +98,36 @@ def _paleta(estilo: str, modo: str) -> dict:
     return dict(zip(_CLAVES, b.get(modo, b["oscuro"])))
 
 
-PALETAS = {f"{e}:{m}": _paleta(e, m) for e in ESTILOS for m in NOMBRES}
+PALETAS = {f"{e}:{m}": _paleta(e, m) for e in ESTILOS if e != "sobrio" for m in NOMBRES}
+PALETAS.update({f"sobrio:{m}:{t}": _paleta_sobrio(m, t) for m in NOMBRES for t in TONOS})
 
 
 def nombre(cfg) -> str:
-    """Clave de apariencia a partir de los ajustes (estilo y modo)."""
+    """Clave de apariencia a partir de los ajustes (estilo, modo y, en Sobrio, tono)."""
     e = cfg["estilo"] if cfg["estilo"] in ESTILOS else "sereno"
     m = cfg["tema"] if cfg["tema"] in NOMBRES else "oscuro"
+    if e == "sobrio":
+        t = cfg["tono"] if cfg["tono"] in TONOS else TONO_POR_DEFECTO
+        return f"sobrio:{m}:{t}"
     return f"{e}:{m}"
 
 
 def _partes(n: str):
-    e, _, m = (n or "").partition(":")
+    """(estilo, modo, tono); el tono solo cuenta en Sobrio."""
+    e, m, t = ((n or "").split(":") + ["", ""])[:3]
     if e not in ESTILOS:  # nombres viejos ("claro", "oscuro", "negro")
         e, m = "sereno", e
-    return e, (m if m in NOMBRES else "oscuro")
+    return e, (m if m in NOMBRES else "oscuro"), (t if t in TONOS else TONO_POR_DEFECTO)
+
+
+def _clave(n: str) -> str:
+    e, m, t = _partes(n)
+    return f"sobrio:{m}:{t}" if e == "sobrio" else f"{e}:{m}"
+
+
+def muestra_tono(tono: str, modo: str = "claro") -> str:
+    """Color de acento de un tono de Sobrio (para pintar la muestra en Ajustes)."""
+    return _so.paleta(tono, modo)["accent"]
 
 
 def cargar_fuentes() -> None:
@@ -198,19 +235,46 @@ QCheckBox::indicator {{ border: 2px solid {borde}; }}
 """
 
 
+# Capa extra de Sobrio: barra lateral oscura (rail), zona de soltar en el color de tarjeta y títulos firmes
+QSS_SOBRIO = """
+#barra {{ background: {barra}; border-right: none; }}
+#barra QPushButton {{ color: {barra_sec}; }}
+#barra QPushButton:hover {{ background: {barra_hover}; color: {barra_txt}; }}
+#barra QPushButton:checked {{ background: {acento}; color: {acento_txt}; font-weight: 700; }}
+#marca {{ color: {barra_txt}; }}
+#dispositivo {{ color: {barra_sec}; }}
+#zona {{ background: {tarjeta}; color: {tinta_tarjeta_suave}; border-color: {resalte}; }}
+#zona[activa="true"] {{ background: {sel}; border-color: {acento}; color: {texto}; }}
+#tarjeta {{ border: 1px solid {borde}; }}
+QPushButton#primario {{ font-weight: 700; }}
+"""
+
+
+def _rgba(hex_color: str, alfa: float) -> str:
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return f"rgba({r}, {g}, {b}, {alfa:g})"
+
+
 def con_gatos(n: str) -> bool:
     return _partes(n)[0] in CON_GATOS
 
 
 def color_barra(n: str) -> str:
-    e, m = _partes(n)
-    return BARRA[e][m][0] if e in BARRA else PALETAS[f"{e}:{m}"]["superficie"]
+    e, m, _ = _partes(n)
+    if e in BARRA:
+        return BARRA[e][m][0]
+    p = PALETAS[_clave(n)]
+    return p.get("barra", p["superficie"])
 
 
 def hoja(n: str) -> str:
-    e, m = _partes(n)
-    p = PALETAS[f"{e}:{m}"]
+    e, m, _ = _partes(n)
+    p = PALETAS[_clave(n)]
     q = QSS.format(**p, **FORMA[e])
+    if e == "sobrio":
+        q += QSS_SOBRIO.format(**p, barra_sec=_rgba(p["barra_txt"], 0.72),
+                               barra_hover=_rgba(p["barra_txt"], 0.08))
     if e in CON_GATOS:
         barra, barra_txt = BARRA[e][m]
         # En la barra oscura el botón activo va en durazno (Gatitos) o en blanco (Tinta)
@@ -258,5 +322,4 @@ class Gotas:
 
 
 def color(n: str, clave: str) -> str:
-    e, m = _partes(n)
-    return PALETAS[f"{e}:{m}"][clave]
+    return PALETAS[_clave(n)][clave]
